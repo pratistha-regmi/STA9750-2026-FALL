@@ -1,0 +1,157 @@
+---
+title: "Waste and Pollution in New York City"
+author: "Team Nexus"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: right
+    toc-title: "On this page"
+    smooth-scroll: true
+    embed-resources: true
+---
+## Why we looked at this
+
+Of the 2.96 million tons of regular trash New York City collected in 2023, we estimated that about **750,000 tons was food**. That’s roughly one out of every four tons. What stood out to us was how much food was still going out with regular trash and what could happen to it after collection. Food can produce methane as it breaks down in a landfill. In 2020, the EPA estimated that food waste accounted for 58% of the methane released into the atmosphere from municipal solid waste landfills across the U.S. [EPA study](https://www.epa.gov/land-research/quantifying-methane-emissions-landfilled-food-waste)
+
+That made us want to look beyond how many tons the city picked up. How much food was collected separately for composting? Where did industrial facilities send their chemical waste? And did neighborhoods that collected more waste also have higher levels of air pollution? These questions led us to our main question.
+
+**How have the growth and management of waste contributed to environmental pollution in New York City?**
+
+We looked at what New Yorkers threw away, how the city and industrial facilities handled different kinds of waste, and what neighborhood air-quality data could tell us. Together, those pieces helped us understand what happens after waste is collected and where we would need more information to connect it to pollution.
+
+## What we looked at
+
+We used NYC Department of Sanitation (DSNY) records to look at two things. The monthly collection records told us how much waste was picked up and which stream it went into. The waste audits told us what was actually inside samples of residential trash and recycling. We also used public recycling bin records and residential recycling capture rates to compare the five boroughs.
+
+For industrial waste, we used EPA Toxics Release Inventory records from 2014 to 2024. These records show what reporting facilities released on site and what they sent elsewhere for treatment. For neighborhood air quality, we compared DSNY collection totals with measurements of fine particles, nitrogen dioxide, and black carbon across community districts.
+
+The datasets cover different kinds of waste and different time periods. We used each one to answer the question it was suited for and brought the findings together at the end.
+
+**Data sources**
+
+- [DSNY Monthly Tonnage](https://data.cityofnewyork.us/City-Government/DSNY-Monthly-Tonnage-Data/ebb7-mvp5/about_data)
+- [DSNY Waste Characterization](https://data.cityofnewyork.us/dataset/DSNY-Waste-Characterization-Comparative-Results/bibp-6ff7/about_data)
+- [NYC Public Recycling Bins](https://data.cityofnewyork.us/Environment/Public-Recycling-Bins/sxx4-xhzg/about_data)
+- [DSNY Recycling Diversion and Capture Rates](https://data.cityofnewyork.us/d/gaq9-z3hz)
+- [EPA Toxics Release Inventory](https://www.epa.gov/toxics-release-inventory-tri-program/tri-basic-data-files-calendar-years-1987-present)
+- [NYC Air Quality and Health Impacts](https://data.cityofnewyork.us/Environment/Air-Quality-and-Health-Impacts/c3uy-2p5r/about_data)
+- [NYC Black Carbon Concentration](https://a816-dohbesp.nyc.gov/IndicatorPublic/data-explorer/air-quality/?id=2024&MeasureID=1428&GeoType=CD&TimePeriodID=334&overlay=none)
+
+## How we answered our question
+
+- **SQ1.** How has the mix of NYC’s household waste changed over time?
+- **SQ2.** Which materials make up the most household waste, and where do they end up?
+- **SQ3.** How did reported chemical releases and waste treatment change at NYC industrial facilities from 2014 to 2024?
+- **SQ4.** Which NYC districts collected the most waste, and how did collection relate to air quality?
+- **SQ5.** Did boroughs with more public recycling bins collect a larger share of their recyclable materials?
+
+## What changed inside NYC’s trash bags (SQ1 + SQ2)
+
+**About four out of every five tons DSNY collected still went out as regular trash.** In the years we studied, total collection peaked in 2004. The share collected for recycling rose in the 1990s, dropped during the early-2000s suspension of glass and plastic recycling, and recovered slowly. By the end of the study, about 20% of the weight DSNY collected went into recycling or composting streams.
+
+**Inside the bags, the mix changed quite a bit.** DSNY crews sorted samples of residential waste in 2005, 2013, 2017, and 2023. Across those audits, the share of residential waste that could be composted rose from 28.0% to 35.8%. Recyclable paper fell from 22.8% to 15.8%. We also found a change within the paper category. Newspaper dropped from 7.5% to 0.8% of residential waste, while cardboard more than doubled, from 3.1% to 7.2%.
+
+![How NYC’s residential waste composition changed across four DSNY audits.](sq1-waste-composition.webp)
+
+We then looked at what was still going into regular trash. In 2023, **about 43% of regular trash was made up of materials that could have been composted**. Loose food alone made up about 18%. The estimate of 750,000 tons includes other food categories as well. The 35.8% figure covers all residential waste in the audit, while the 43% figure looks only at what was in regular trash. Looking at regular trash on its own helped us see how much compostable material was already headed for disposal.
+
+## What gets collected separately for composting (SQ1)
+
+As curbside composting reached each borough, we saw the share collected for composting go up. It rose again around the start of enforcement in April 2025. Districts that collected an extra ton of organic waste also tended to collect roughly one ton less regular trash. These were patterns in the collection records. They show how the two streams moved together during the rollout.
+
+What stood out was how differently the city captured food and yard waste. From November 2025 through October 2026, DSNY collected about 3% of estimated residential food waste separately for composting, compared with about 34% of estimated yard waste. Looking at composting totals alone would have made it easy to miss that difference. The collection program was picking up more organics, and food still had a lot of room for improvement.
+
+## Do more public recycling bins go with higher capture? (SQ5)
+
+We also wanted to see whether boroughs with more public recycling bins captured a larger share of their metal, glass, and plastic (MGP). We looked at the capture rate because it tells us how much of the material that could be recycled actually reached the recycling stream. From 2015 to 2019, the average MGP capture rate in our analysis was about **61%**, leaving about **39%** outside that stream.
+
+The Bronx and Staten Island stood out. The Bronx had more than four times as many recorded public MGP bins as Staten Island, while Staten Island had a higher historical median capture rate.
+
+| Borough | Recorded public MGP bins (2026) | Median MGP capture rate (2015–2019) |
+|---|---:|---:|
+| Bronx | 147 | About 52% |
+| Staten Island | 36 | About 78% |
+
+![Recorded public recycling bins for metal, glass, and plastic by NYC community district in 2026. Gray districts have no recorded data.](sq5-public-bin-map.webp)
+
+Across the boroughs, we did not see a consistent pattern between public bin counts and how much recyclable material was captured. The bin counts describe public infrastructure in 2026, while the capture rates measure residential recycling from 2015 to 2019. To understand what the public bins themselves contribute, we would need to know how much recyclable material actually goes into them during the same period.
+
+## Where industrial waste goes (SQ3)
+
+When we looked at the 19 NYC facilities that reported in both 2014 and 2024, their combined on-site releases fell by about **22%**. We wanted to see how widely that decline was shared. After taking out the three facilities with the biggest decreases, we found that the remaining 16 reported about **6.5% more**. That helped explain how the total could fall even while some facilities reported increases.
+
+We saw a similar pattern when we looked at waste sent elsewhere for treatment. In 2019, Pratt Paper reported releasing about one pound at the mill and sending about **571,000 pounds** elsewhere for treatment. That one facility accounted for **99.6%** of the amount NYC facilities reported sending off site for treatment that year. Its share stayed above 97% every year through 2024, so we could see that the concentration continued beyond 2019.
+
+![Pratt Paper’s share of the waste NYC facilities reported sending off site for treatment, 2019–2024. Source: EPA Toxics Release Inventory.](pratt-paper-treatment.webp)
+
+The one pound released at the mill and the 571,000 pounds sent elsewhere describe two different things. One measures what was released at the site. The other measures what was transferred for treatment. To understand the environmental impact of those transfers, we would need to know where the waste went, how it was treated, and what was released at the receiving sites.
+
+## What we saw in neighborhood air quality (SQ4)
+
+Queens Community Districts 7 and 12 were among the three districts that collected the most waste in 2024. Bronx Community District 2 was also among the top five. We wanted to see whether districts with higher collection totals also had higher levels of fine particles (PM2.5), nitrogen dioxide, and black carbon.
+
+We found weak relationships for all three pollutants. The correlations were about −0.29 for PM2.5, −0.31 for nitrogen dioxide, and −0.23 for black carbon. In the PM2.5 chart, the line slopes slightly downward, but the dots are spread out. The relationships remained weak after we checked whether a few unusual districts were affecting the results.
+
+![Waste collected and average PM2.5 levels by NYC community district in 2024. Each dot represents one district.](sq4-pm25.webp)
+
+This comparison used the amount picked up in each district. A truck can pick up waste in one neighborhood and drive through others on its way to a transfer station. To understand how waste hauling relates to what residents breathe, we would need to know which routes the trucks take, how often they travel, and what other sources of pollution are nearby.
+
+## What the findings show together
+
+| What we followed | What we found | What it tells us about pollution |
+|---|---|---|
+| Food and other compostable materials in household trash (SQ1 + SQ2) | About 43% of regular trash could have been composted in 2023. In the latest year studied, only about 3% of estimated food waste was collected separately. | There is room to keep more food out of regular trash. Food that reaches landfills can produce methane. |
+| Metal, glass, and plastic collected for recycling (SQ5) | Average capture was about 61% in 2015–2019. The boroughs with more recorded public bins did not consistently have higher capture. | Tracking how much material reaches recycling helps show where recyclable material is still being missed. |
+| Industrial waste sent for treatment (SQ3) | Pratt Paper accounted for over 97% of reported off-site treatment transfers each year from 2019 to 2024. | A citywide total can be driven by one facility. The receiving sites are the next place to look for environmental impacts. |
+| Waste collection and neighborhood air quality (SQ4) | District collection totals had weak relationships with all three air pollutants we studied. | Truck routes and other sources of pollution would give us a better picture of what residents are exposed to. |
+
+## What we learned
+
+We started by asking whether growing amounts of waste were contributing to pollution in NYC. In the years we studied, the amount DSNY collected peaked in 2004. What changed more clearly was what New Yorkers threw away and how much of it the city collected separately. Compostable materials became a larger share of residential waste, and food still made up a big part of what went into regular trash. Even after curbside composting expanded, the city captured only about 3% of estimated food waste in the latest year we studied. Keeping more food out of regular trash is the clearest opportunity we found in the household data.
+
+```{r}
+#| label: fig-compost-capture
+#| echo: false
+#| fig-cap: "Estimated share of food and yard waste collected separately for composting, November 2025–October 2026."
+
+library(ggplot2)
+
+compost_capture <- data.frame(
+  material = factor(
+    c("Food waste", "Yard waste"),
+    levels = c("Yard waste", "Food waste")
+  ),
+  capture_pct = c(3, 34)
+)
+
+ggplot(compost_capture, aes(x = capture_pct, y = material)) +
+  geom_col(fill = "#147D80", width = 0.55) +
+  geom_text(aes(label = paste0(capture_pct, "%")), hjust = -0.2) +
+  scale_x_continuous(
+    limits = c(0, 40),
+    labels = scales::label_percent(scale = 1)
+  ) +
+  labs(x = "Share collected separately for composting", y = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+The industrial and air-quality analyses showed us why it also matters to follow waste after it leaves the curb or a facility. Pratt Paper’s records tell us how much went away for treatment. Finding out what happened next would take records from the places that received it. The same idea applies to neighborhood air quality. We know where waste was picked up, but we would need to follow the trucks to see which neighborhoods they actually passed through.
+
+If we were to continue this project, the first thing we would want to know is whether more composting means less food in regular trash. We saw the share collected for composting go up after the curbside rollout, but we would also want to look inside the trash bags again. A newer waste audit, paired with collection records from the same year, would help us see whether food was making up a smaller share of regular trash and whether the total amount of food thrown out was going down.
+
+We would also want to follow the waste after it leaves the curb or the facility. For Pratt Paper, that means finding out which facilities received the waste and what happened during treatment. For neighborhood air quality, it means looking at where collection trucks actually drive and how often they pass through those areas. Then we could ask a more specific question about which communities are exposed and where changes in waste handling might make a difference.
+
+**What we take away from this project is that picking up waste is only the first step. To understand its impact on pollution, we also have to know what was picked up, where it went, and what happened when it got there.**
+
+## Individual reports
+
+- **SQ1.** 
+- **SQ2.** 
+- **SQ3.** [Where Does NYC’s Industrial Chemical Waste Go?](individual_report.html) — Pratistha Regmi
+- **SQ4.** 
+- **SQ5.** 
+
+*Published links are pending.*
+

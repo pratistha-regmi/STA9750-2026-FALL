@@ -1,0 +1,728 @@
+---
+title: "Where Does NYC’s Industrial Chemical Waste Go?"
+subtitle: "What facilities reported to the EPA from 2014 to 2024"
+author: "Pratistha Regmi"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: right
+    toc-title: "On this page"
+    smooth-scroll: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+---
+
+## Why I looked at this
+
+**My specific question:** How did reported toxic chemical releases and waste-management practices change at NYC industrial facilities from 2014 to 2024?
+
+Our team wanted to understand how waste and the way we manage it contribute to pollution in New York City. For my part, I focused on industrial facilities. I wanted to see how much they reported releasing at their sites and what they did with the chemical waste they reported managing through recycling, treatment, or energy recovery.
+
+At our mid-semester check-in, I compared 19 NYC facilities that reported in both 2014 and 2024. Their reported on-site releases were about 22% lower in 2024. That made me want to look at the years in between. Were releases going down steadily, or did they go up and down along the way? I also wanted to see whether the way facilities managed their chemical waste changed over those years.
+
+## The data
+
+I’m using the EPA’s [Toxics Release Inventory Basic Data Files](https://www.epa.gov/toxics-release-inventory-tri-program/tri-basic-data-files-calendar-years-1987-present). I used 11 New York State files, one for each year from 2014 through 2024. Within those files, I focused on Bronx, Kings, New York, Queens, and Richmond counties.
+
+The code below uses the existing annual CSV files when available and downloads missing years directly from EPA. EPA can revise earlier filings, so a fresh download may produce slightly different totals from the copies used for the presentation.
+
+```{r}
+#| label: check-data-files
+
+tri_directory <- "data/tri"
+dir.create(tri_directory, recursive = TRUE, showWarnings = FALSE)
+
+for (report_year in 2014:2024) {
+  existing_file <- list.files(
+    tri_directory, pattern = paste0("^", report_year, ".*[.]csv$"),
+    ignore.case = TRUE
+  )
+  if (length(existing_file) == 0) {
+    download_url <- paste0(
+      "https://data.epa.gov/efservice/downloads/tri/mv_tri_basic_download/",
+      report_year, "_NY/csv"
+    )
+    temporary_file <- tempfile(tmpdir = tri_directory, fileext = ".csv")
+    download.file(download_url, temporary_file, mode = "wb")
+    if (!grepl("TRIFD", readLines(temporary_file, n = 1, warn = FALSE),
+               ignore.case = TRUE)) {
+      stop("EPA did not return a TRI CSV for ", report_year, ".")
+    }
+    destination <- file.path(tri_directory, paste0(report_year, "_NY.csv"))
+    if (!file.rename(temporary_file, destination)) {
+      stop("Could not save the TRI CSV for ", report_year, ".")
+    }
+  }
+}
+
+tri_files <- list.files(
+  "data/tri",
+  pattern = "[.]csv$",
+  full.names = TRUE,
+  ignore.case = TRUE
+)
+
+file_names <- basename(tri_files)
+file_years <- as.integer(substr(file_names, 1, 4))
+
+if (!identical(sort(file_years, na.last = TRUE), 2014:2024)) {
+  stop("Check that data/tri has one CSV for each year from 2014 to 2024.")
+}
+
+knitr::kable(
+  data.frame(Year = file_years, File = file_names),
+  caption = "EPA TRI files used in this report"
+)
+```
+
+```{r}
+#| label: check-tri-columns
+
+suppressPackageStartupMessages(library(tidyverse))
+
+# Read the column names without loading the data rows.
+tri_headers <- lapply(tri_files, function(file) {
+  names(read_csv(file, n_max = 0, show_col_types = FALSE))
+})
+
+# Use 2024 as a reference and check whether older files use the same names.
+headers_2024 <- tri_headers[[which(file_years == 2024)]]
+
+header_check <- tibble(
+  year = file_years,
+  columns = lengths(tri_headers),
+  same_columns_as_2024 = vapply(
+    tri_headers, setequal, logical(1), y = headers_2024
+  )
+) |>
+  arrange(year)
+
+header_check |>
+  transmute(
+    `Reporting year` = year,
+    `Number of columns` = columns,
+    `Same column names as 2024?` = if_else(
+      same_columns_as_2024, "Yes", "No"
+    )
+  ) |>
+  knitr::kable(caption = "Checking the EPA files before combining them")
+```
+
+Before I combined the files, I checked that they all had the same column names. Each annual file had 122 columns, and all 11 files had the same column names as the 2024 file.
+
+### How I prepared the data
+
+I kept the facilities reporting from NYC’s five counties and pulled out the fields that answer my question. I kept on-site releases separate from the quantities facilities recycled, treated, or used for energy recovery. That distinction matters for our group’s question because it helps show what facilities reported releasing in NYC and what they reported managing at their sites or sending elsewhere.
+
+```{r}
+#| label: clean-tri-data
+
+# Match the EPA field numbers to names I can use in the analysis.
+epa_fields <- c(
+  year = 1,
+  facility_id = 2,
+  facility_name = 4,
+  county = 7,
+  unit = 50,
+  on_site_release = 65,
+  energy_on_site = 113,
+  energy_off_site = 114,
+  recycling_on_site = 115,
+  recycling_off_site = 116,
+  treatment_on_site = 117,
+  treatment_off_site = 118
+)
+
+field_numbers <- str_extract(headers_2024, "^[0-9]+")
+field_positions <- match(as.character(epa_fields), field_numbers)
+
+if (anyNA(field_positions)) {
+  stop("One or more EPA fields could not be matched to the CSV headers.")
+}
+
+epa_columns <- setNames(
+  headers_2024[field_positions],
+  names(epa_fields)
+)
+
+# Read the same fields from each file and stack the rows.
+tri_combined <- lapply(tri_files, function(file) {
+  read_csv(
+    file,
+    col_select = all_of(unname(epa_columns)),
+    col_types = cols(.default = col_character())
+  ) |>
+    rename(all_of(epa_columns))
+}) |>
+  bind_rows()
+
+nyc_counties <- c("BRONX", "KINGS", "NEW YORK", "QUEENS", "RICHMOND")
+quantity_fields <- names(epa_fields)[epa_fields >= 65]
+
+nyc_tri <- tri_combined |>
+  mutate(
+    year = as.integer(year),
+    facility_id = na_if(str_squish(facility_id), ""),
+    county = str_remove(str_to_upper(str_squish(county)), " COUNTY$"),
+    unit = na_if(str_to_upper(str_squish(unit)), "")
+  ) |>
+  filter(county %in% nyc_counties) |>
+  mutate(across(all_of(quantity_fields), parse_double))
+```
+
+I kept the units visible during cleaning so I could see which records could be added together. I also checked for missing release quantities separately from reported zeros. A zero means the file records zero pounds or grams released for that entry, while a missing value leaves the amount unknown.
+
+```{r}
+#| label: check-nyc-data
+
+nyc_tri |>
+  mutate(unit = coalesce(unit, "Missing")) |>
+  group_by(unit) |>
+  summarize(
+    records = n(),
+    facilities = n_distinct(facility_id, na.rm = TRUE),
+    missing_releases = sum(is.na(on_site_release)),
+    zero_releases = sum(on_site_release == 0, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  knitr::kable(
+    col.names = c(
+      "Reported unit", "Records", "Facilities",
+      "Missing release values", "Zero release values"
+    ),
+    caption = "NYC TRI reporting records and on-site release values by unit"
+  )
+```
+The pound-based records cover `r n_distinct(nyc_tri$facility_id[nyc_tri$unit %in% "POUNDS"], na.rm = TRUE)` facilities across the full study period. I used those records for the release trend and kept the gram-based records separate. I included reported zeros because they still tell us that a facility filed a report for that chemical.
+
+## What happened between 2014 and 2024?
+
+At our check-in, I compared facilities that reported in both 2014 and 2024. Here, I wanted to see what happened in the years in between. I started with all NYC facilities that filed pound-based records in each year, so the group of facilities can change from one year to the next.
+
+```{r}
+#| label: summarize-annual-releases
+
+pound_records <- nyc_tri |>
+  filter(unit == "POUNDS")
+
+annual_releases <- pound_records |>
+  group_by(year) |>
+  summarize(
+    reported_pounds = sum(on_site_release),
+    facilities = n_distinct(facility_id, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(year)
+
+```
+
+The number of facilities with pound-based records ranged from `r min(annual_releases$facilities)` to `r max(annual_releases$facilities)` per year. For our group’s question about waste and pollution, these totals show how much chemical mass reporting facilities released at NYC sites each year. To see whether the pattern holds for a consistent group of facilities, I’ll compare it with the trend for facilities that reported every year.
+
+```{r}
+#| label: annual-release-highlights
+#| include: false
+
+low_year <- annual_releases |>
+  slice_min(reported_pounds, n = 1, with_ties = FALSE)
+
+releases_2014 <- annual_releases$reported_pounds[annual_releases$year == 2014]
+releases_2024 <- annual_releases$reported_pounds[annual_releases$year == 2024]
+```
+
+When I looked at all 11 years, I saw that reported on-site releases fell every year from 2014 through 2021. The lowest year was `r low_year$year`, when NYC facilities reported about `r scales::comma(low_year$reported_pounds, accuracy = 1)` pounds of on-site releases. Releases went back up in 2022, dipped in 2023, and rose again to about `r scales::comma(releases_2024, accuracy = 1)` pounds in 2024. That was still below the roughly `r scales::comma(releases_2014, accuracy = 1)` pounds reported in 2014. Looking at the years in between changed how I understood the drop. There was a long decline, followed by a partial rebound.
+
+## What happens when I compare the same facilities?
+
+In @fig-consistent-reporters, one line includes every facility that filed a pound-based record in each year. The other follows only the facilities that filed in all 11 years. Comparing the lines shows whether the broad pattern holds when the group stays the same. The annual comparison uses 11 years of records. My later comparison uses two years, so it also includes facilities that filed in both endpoint years but missed an intervening year.
+
+```{r}
+#| label: fig-consistent-reporters
+#| fig-cap: "On-site releases for all NYC facilities with pound-based records each year and for the subset that filed in all 11 years."
+
+consistent_facilities <- pound_records |>
+  filter(!is.na(facility_id)) |>
+  group_by(facility_id) |>
+  summarize(years_reported = n_distinct(year), .groups = "drop") |>
+  filter(years_reported == 11)
+
+consistent_releases <- pound_records |>
+  semi_join(consistent_facilities, by = "facility_id") |>
+  group_by(year) |>
+  summarize(reported_pounds = sum(on_site_release), .groups = "drop")
+
+comparison <- bind_rows(
+  annual_releases |>
+    mutate(group = "All reporting facilities each year"),
+  consistent_releases |>
+    mutate(group = "Facilities reporting all 11 years")
+)
+
+ggplot(comparison, aes(year, reported_pounds, color = group)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("#176D70", "#AD552F")) +
+  scale_x_continuous(breaks = seq(2014, 2024, by = 2)) +
+  scale_y_continuous(labels = scales::label_comma(), limits = c(0, NA)) +
+  labs(x = "Reporting year", y = "Reported on-site releases (lb)", color = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "top")
+```
+
+In total, `r nrow(consistent_facilities)` NYC facilities filed pound-based records in all 11 years.
+
+I wanted to see whether the trend would look different if I followed the same facilities every year. Both groups reached their lowest point in 2021, rose in 2022, dipped in 2023, and went back up in 2024. The lines did differ in 2019, when releases rose among the facilities I followed while the overall total fell slightly. Still, the decline through 2021 and the rebound by 2024 both show up when I keep the group of facilities fixed. For our team’s question about waste and pollution, the decline and rebound were visible even when I followed the same 18 facilities every year. It also made me wonder how much chemical waste these facilities reported recycling, treating, or using for energy recovery over the same period.
+
+## How did facilities manage their chemical waste?
+
+So far, I’ve looked at what facilities reported releasing at their own sites. I also wanted to know how much chemical waste they reported recycling, treating, or using for energy recovery, and whether they did that at their own facilities or sent it elsewhere. I went back to all NYC facilities with pound-based reports in each year to get a broader view of those practices.
+
+```{r}
+#| label: fig-waste-management
+#| fig-cap: "Chemical waste reported by NYC facilities as managed on site or sent off site. Each panel has its own vertical scale so changes are easier to see."
+
+management_by_year <- pound_records |>
+  select(
+    year,
+    energy_on_site, energy_off_site,
+    recycling_on_site, recycling_off_site,
+    treatment_on_site, treatment_off_site
+  ) |>
+  pivot_longer(
+    cols = -year,
+    names_to = c("method", "location"),
+    names_pattern = "^(energy|recycling|treatment)_(on_site|off_site)$",
+    values_to = "pounds"
+  ) |>
+  group_by(year, method, location) |>
+  summarize(
+    missing_values = sum(is.na(pounds)),
+    reported_pounds = if (all(is.na(pounds))) NA_real_ else sum(pounds, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    method = factor(
+      method,
+      levels = c("recycling", "treatment", "energy"),
+      labels = c("Recycling", "Treatment", "Energy recovery")
+    ),
+    location = recode(location, on_site = "On site", off_site = "Sent off site")
+  )
+
+ggplot(management_by_year, aes(year, reported_pounds, color = location)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  facet_wrap(vars(method), scales = "free_y", ncol = 1) +
+  expand_limits(y = 0) +
+  scale_x_continuous(breaks = seq(2014, 2024, by = 2)) +
+  scale_y_continuous(labels = scales::label_comma()) +
+  scale_color_manual(values = c("On site" = "#176D70", "Sent off site" = "#AD552F")) +
+  labs(x = "Reporting year", y = "Reported amount (lb)", color = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "top")
+```
+
+The biggest change I saw was in how much chemical waste facilities sent off site for treatment. The reported amount was close to zero through 2018, jumped to about 575,000 pounds in 2019, and stayed high through 2024. Recycling followed a different pattern. The amount sent off site dropped sharply after 2014, rose again in 2022 and 2023, and fell in 2024. Energy recovery involved much smaller amounts, with its clearest spike in 2015.
+
+The jump in 2019 made me wonder whether several facilities sent more waste off site for treatment or whether one facility drove most of the increase.
+ 
+### What was behind the 2019 jump?
+
+I compared the top amounts facilities reported sending off site for treatment in 2018 and 2019. I also checked for missing quantities in both years because a blank amount and a reported zero mean different things.
+
+```{r}
+#| label: tbl-treatment-jump
+#| tbl-cap: "Facilities reporting the largest amounts sent off site for treatment in 2018 and 2019"
+
+pound_records |>
+  filter(year %in% c(2018, 2019)) |>
+  group_by(year, facility_id) |>
+  summarize(
+    facility = first(facility_name),
+    reported_pounds = if (all(is.na(treatment_off_site))) {
+      NA_real_
+    } else {
+      sum(treatment_off_site, na.rm = TRUE)
+    },
+    missing_values = sum(is.na(treatment_off_site)),
+    .groups = "drop"
+  ) |>
+  group_by(year) |>
+  mutate(
+    year_total = sum(reported_pounds, na.rm = TRUE),
+    year_missing_values = sum(missing_values),
+    share = if_else(year_total > 0, reported_pounds / year_total, NA_real_)
+  ) |>
+  filter(reported_pounds > 0) |>
+  slice_max(reported_pounds, n = 3, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(year, desc(reported_pounds)) |>
+  transmute(
+    Year = year,
+    Facility = facility,
+    `Pounds sent off site` = scales::comma(reported_pounds, accuracy = 1),
+    `Share of annual total` = scales::percent(share, accuracy = 0.1)
+  ) |>
+  knitr::kable()
+
+management_by_year |>
+  filter(year %in% c(2018, 2019), method == "Treatment",
+         location == "Sent off site") |>
+  transmute(
+    Year = year,
+    `Total pounds reported` = scales::comma(reported_pounds, accuracy = 1),
+    `Missing quantities` = missing_values
+  ) |>
+  knitr::kable()
+```
+
+```{r}
+#| label: prepare-treatment-follow-up
+#| include: false
+
+# Find the facility ID in the 2019 records so I can follow the same site.
+pratt_id <- pound_records |>
+  filter(
+    year == 2019,
+    str_to_upper(str_squish(facility_name)) == "PRATT PAPER (NY) INC",
+    !is.na(facility_id)
+  ) |>
+  distinct(facility_id)
+
+stopifnot(nrow(pratt_id) == 1)
+
+offsite_treatment <- management_by_year |>
+  filter(method == "Treatment", location == "Sent off site") |>
+  select(year, nyc_pounds = reported_pounds, missing_values)
+
+pratt_by_year <- pound_records |>
+  semi_join(pratt_id, by = "facility_id") |>
+  group_by(year) |>
+  summarize(
+    pratt_pounds = if (all(is.na(treatment_off_site))) {
+      NA_real_
+    } else {
+      sum(treatment_off_site, na.rm = TRUE)
+    },
+    pratt_reported = TRUE,
+    .groups = "drop"
+  )
+
+treatment_follow_up <- offsite_treatment |>
+  filter(year %in% 2019:2024) |>
+  left_join(pratt_by_year, by = "year") |>
+  mutate(
+    share = if_else(nyc_pounds > 0, pratt_pounds / nyc_pounds, NA_real_)
+  ) |>
+  arrange(year)
+
+nyc_2018 <- offsite_treatment |>
+  filter(year == 2018)
+
+pratt_2019 <- treatment_follow_up |>
+  filter(year == 2019)
+```
+
+When I looked at the facility-level reports, one name stood out. In 2019, Pratt Paper (NY) Inc. reported sending `r scales::comma(pratt_2019$pratt_pounds, accuracy = 1)` pounds of chemical waste off site for treatment. That was `r scales::percent(pratt_2019$share, accuracy = 0.1)` of the `r scales::comma(pratt_2019$nyc_pounds, accuracy = 1)` pounds reported by NYC facilities that year. In 2018, the total across reporting NYC facilities was `r scales::comma(nyc_2018$nyc_pounds, accuracy = 1)` pounds. I found `r nyc_2018$missing_values + pratt_2019$missing_values` missing off-site treatment quantities across those two years.
+
+
+### Did Pratt Paper continue to account for most of the total?
+
+The 2019 numbers made me wonder whether this was a one-year spike. I followed the same facility ID through 2024 and compared the amount Pratt Paper reported each year with the total reported by NYC facilities.
+
+```{r}
+#| label: tbl-treatment-follow-up
+#| tbl-cap: "Pratt Paper’s share of reported off-site treatment, 2019–2024"
+
+treatment_follow_up |>
+  transmute(
+    Year = year,
+    `NYC pounds reported` = scales::comma(nyc_pounds, accuracy = 1),
+    `Pratt Paper pounds reported` = case_when(
+      is.na(pratt_reported) ~ "No pound-based record",
+      is.na(pratt_pounds) ~ "Quantity unavailable",
+      TRUE ~ scales::comma(pratt_pounds, accuracy = 1)
+    ),
+    `Share of reported total` = if_else(
+      is.na(share), "—", scales::percent(share, accuracy = 0.1)
+    ),
+    `Missing quantities` = missing_values
+  ) |>
+  knitr::kable()
+```
+
+I expected Pratt Paper to stand out in 2019, but what surprised me was how much of the total it continued to account for. From 2019 through 2024, the facility accounted for between `r scales::percent(min(treatment_follow_up$share), accuracy = 0.1)` and `r scales::percent(max(treatment_follow_up$share), accuracy = 0.1)` of the chemical waste that NYC facilities reported sending off site for treatment each year. So when I look back at the treatment panel in @fig-waste-management, the high totals after 2019 mostly reflect what one facility reported. For our group's question, that matters because a citywide total can make a change look widespread even when it is concentrated at a single site. The reports tell me how much waste was sent for treatment. To understand the environmental effects of those transfers, I would need information about where the waste went and what happened to it there.
+
+## Did a few facilities drive the drop in on-site releases?
+
+Pratt Paper's share of off-site treatment made me wonder if something similar was happening with on-site releases. When I compared 2014 and 2024 at our check-in, the combined total went down. I wanted to see how many facilities reported less and whether a few large changes outweighed what happened at the other sites.
+
+I first added up the releases for each facility in each year. Then I matched the two years using the EPA facility ID, so each bar compares the same site in 2014 and 2024.
+
+```{r}
+#| label: fig-facility-release-change
+#| fig-cap: "Change in reported on-site releases among NYC facilities with pound-based records in both 2014 and 2024. Bars to the left show decreases and bars to the right show increases."
+#| fig-height: 7
+
+facility_releases <- pound_records |>
+  filter(year %in% c(2014, 2024), !is.na(facility_id)) |>
+  group_by(year, facility_id) |>
+  summarize(
+    facility_name = first(facility_name[!is.na(facility_name)]),
+    pounds = sum(on_site_release),
+    .groups = "drop"
+  )
+
+facilities_2014 <- facility_releases |>
+  filter(year == 2014) |>
+  select(facility_id, name_2014 = facility_name, pounds_2014 = pounds)
+
+facilities_2024 <- facility_releases |>
+  filter(year == 2024) |>
+  select(facility_id, name_2024 = facility_name, pounds_2024 = pounds)
+
+matched_facilities <- facilities_2014 |>
+  inner_join(facilities_2024, by = "facility_id") |>
+  mutate(
+    facility = coalesce(name_2024, name_2014, facility_id),
+    change_lb = pounds_2024 - pounds_2014,
+    direction = case_when(
+      near(change_lb, 0) ~ "No change",
+      change_lb < 0 ~ "Decrease",
+      TRUE ~ "Increase"
+    )
+  )
+
+matched_2014 <- sum(matched_facilities$pounds_2014)
+matched_2024 <- sum(matched_facilities$pounds_2024)
+matched_pct_change <- (matched_2024 - matched_2014) / matched_2014
+
+ggplot(matched_facilities, aes(change_lb, reorder(facility, change_lb))) +
+  geom_vline(xintercept = 0, color = "grey55") +
+  geom_col(aes(fill = direction), width = 0.7) +
+  geom_point(
+    data = filter(matched_facilities, direction == "No change"),
+    color = "#767676",
+    size = 2
+  ) +
+  scale_fill_manual(
+    values = c("Decrease" = "#176D70", "Increase" = "#AD552F"),
+    guide = "none"
+  ) +
+  scale_x_continuous(labels = scales::label_comma()) +
+  labs(x = "Change in releases (lb)", y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+I matched `r nrow(matched_facilities)` facilities across the two years. Together, they reported `r scales::comma(matched_2014, accuracy = 1)` pounds in 2014 and `r scales::comma(matched_2024, accuracy = 1)` pounds in 2024, a change of `r scales::percent(matched_pct_change, accuracy = 0.1)`. At the facility level, `r sum(matched_facilities$direction == "Decrease")` reported less, `r sum(matched_facilities$direction == "Increase")` reported more, and `r sum(matched_facilities$direction == "No change")` reported the same amount.
+
+### How much did the largest decreases matter?
+
+I ranked the facilities that reported less in 2024 by the size of their decline in pounds. I then recalculated the percent change after leaving out the largest decline, then the two largest, and then the three largest. Each comparison removes the same facilities from both years and uses the remaining facilities’ 2014 total as its starting point. This shows how sensitive the overall result is to a few sites.
+
+```{r}
+#| label: tbl-release-sensitivity
+#| tbl-cap: "Combined reported on-site releases after excluding the facilities with the largest declines"
+
+largest_decreases <- matched_facilities |>
+  filter(direction == "Decrease") |>
+  arrange(change_lb, facility_id)
+
+exclusions <- 0:min(3L, nrow(largest_decreases))
+release_sensitivity <- bind_rows(lapply(exclusions, function(excluded_count) {
+  excluded_ids <- head(largest_decreases$facility_id, excluded_count)
+  remaining_sites <- matched_facilities |>
+    filter(!facility_id %in% excluded_ids)
+
+  remaining_sites |>
+    summarize(
+      excluded = excluded_count,
+      facilities = n(),
+      pounds_2014 = sum(pounds_2014),
+      pounds_2024 = sum(pounds_2024),
+      net_change = pounds_2024 - pounds_2014,
+      pct_change = if_else(pounds_2014 > 0, net_change / pounds_2014, NA_real_)
+    )
+}))
+
+release_sensitivity |>
+  transmute(
+    `Largest declines excluded` = excluded,
+    `Facilities remaining` = facilities,
+    `2014 releases (lb)` = scales::comma(pounds_2014, accuracy = 1),
+    `2024 releases (lb)` = scales::comma(pounds_2024, accuracy = 1),
+    `Net change (lb)` = scales::comma(net_change, accuracy = 1),
+    `Percent change` = scales::percent(pct_change, accuracy = 0.1)
+  ) |>
+  knitr::kable()
+
+without_largest <- release_sensitivity |> slice_tail(n = 1)
+gross_decrease <- -sum(largest_decreases$change_lb)
+top_decrease <- -sum(head(largest_decreases$change_lb, max(exclusions)))
+```
+
+The largest `r max(exclusions)` decreases added up to `r scales::comma(top_decrease, accuracy = 1)` pounds, or `r scales::percent(top_decrease / gross_decrease, accuracy = 0.1)` of the reductions among facilities that reported less. I used reductions alone as the denominator for that share because increases at other sites offset some of those reductions. After excluding those largest declines, the change for the remaining facilities was `r scales::percent(without_largest$pct_change, accuracy = 0.1)`. The direction of the change reverses after removing the three largest drops. That tells me the decline in the combined total was concentrated at a few sites and gives me a starting point for checking what changed at those facilities.
+
+When I looked at the individual facilities, two stood out. Brooklyn Navy Yard Cogeneration reported about `r scales::comma(abs(largest_decreases$change_lb[1]), accuracy = 1)` fewer pounds in 2024 than in 2014, and Con Edison’s East River facility reported about `r scales::comma(abs(largest_decreases$change_lb[2]), accuracy = 1)` fewer pounds. Ravenswood Generating Station also reported a sizable decrease. Some facilities, including Pratt Paper, reported more. That helped me understand how the combined total could fall by almost 22% when only nine of the 19 facilities reported less.
+
+Brooklyn Navy Yard stood out to me because I interned in the security department at the Brooklyn Navy Yard Development Corporation during undergrad. I knew the Navy Yard as a place I went to work, so it was interesting to see that its cogeneration facility had the largest drop in reported releases among the 19 facilities I compared.
+
+This brings me back to our team’s question about waste and pollution in NYC. A citywide total can hide very different changes at individual sites. A few facilities accounted for the largest drops in reported on-site releases, while Pratt Paper accounted for nearly all the waste NYC facilities reported sending off site for treatment from 2019 through 2024. Looking at both measures helped me see where releases fell and how much of the reported waste-management trend came from one site.
+
+### How did the two facilities’ reports differ?
+
+I put Brooklyn Navy Yard Cogeneration and Pratt Paper side by side because they stood out for different reasons. At the Navy Yard, the major change was in pounds released at the facility. At Pratt Paper, the biggest change was in pounds sent away for treatment. The rows in @fig-sq3-release-treatment-final use different scales, so I compare the patterns within each row. The share panel puts Pratt Paper’s transfers in context by showing how much of the NYC total came from that one mill each year.
+
+```{r}
+#| label: fig-sq3-release-treatment-final
+#| fig-cap: "Reported on-site releases and off-site treatment at two NYC facilities, alongside Pratt Paper’s share of reported citywide off-site treatment."
+#| fig-width: 14
+#| fig-height: 6.5
+#| dpi: 300
+
+sites_to_compare <- pound_records |>
+  filter(
+    year == 2024,
+    !is.na(facility_id),
+    str_detect(
+      str_to_upper(facility_name),
+      "PRATT PAPER|BROOKLYN NAVY YARD COGENERATION"
+    )
+  ) |>
+  distinct(facility_id, facility_name) |>
+  transmute(
+    facility_id,
+    site = if_else(
+      str_detect(str_to_upper(facility_name), "PRATT PAPER"),
+      "Pratt Paper",
+      "Brooklyn Navy Yard power plant"
+    )
+  ) |>
+  distinct()
+
+site_flows <- pound_records |>
+  filter(year %in% 2014:2024) |>
+  inner_join(sites_to_compare, by = "facility_id") |>
+  select(site, year, on_site_release, treatment_off_site) |>
+  pivot_longer(
+    cols = c(on_site_release, treatment_off_site),
+    names_to = "action",
+    values_to = "pounds"
+  ) |>
+  group_by(site, year, action) |>
+  summarize(
+    reported_pounds = if (all(is.na(pounds))) {
+      NA_real_
+    } else {
+      sum(pounds, na.rm = TRUE)
+    },
+    .groups = "drop"
+  ) |>
+  mutate(
+    action = factor(
+      action,
+      levels = c("on_site_release", "treatment_off_site"),
+      labels = c("Released at own site", "Sent away for treatment")
+    )
+  ) |>
+  complete(site, action, year = 2014:2024)
+
+slide_labels <- site_flows |>
+  filter(
+    year == 2019 |
+      (year == 2024 & action == "Released at own site"),
+    !is.na(reported_pounds)
+  ) |>
+  mutate(label = paste0(scales::comma(reported_pounds, accuracy = 1), " lb"))
+
+site_comparison <- ggplot(site_flows, aes(year, reported_pounds, color = site)) +
+  geom_vline(xintercept = 2019, linetype = "dashed", color = "grey65") +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  geom_label(
+    data = slide_labels,
+    aes(label = label),
+    vjust = -0.65,
+    size = 3.3,
+    show.legend = FALSE
+  ) +
+  facet_grid(action ~ site, scales = "free_y", switch = "y") +
+  scale_color_manual(values = c(
+    "Brooklyn Navy Yard power plant" = "#176D70",
+    "Pratt Paper" = "#AD552F"
+  )) +
+  scale_x_continuous(
+    breaks = c(2014, 2019, 2024),
+    expand = expansion(add = c(0.5, 1.2))
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma(),
+    expand = expansion(mult = c(0.04, 0.23))
+  ) +
+  expand_limits(y = 0) +
+  labs(
+    title = "What each site reported",
+    subtitle = "Released here or sent away for treatment, in pounds",
+    x = "Reporting year",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.placement = "outside",
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+
+pratt_share_chart <- treatment_follow_up |>
+  filter(year %in% 2019:2024) |>
+  ggplot(aes(share, factor(year, levels = 2024:2019))) +
+  geom_col(fill = "#AD552F", width = 0.62) +
+  geom_text(
+    aes(label = scales::percent(share, accuracy = 0.1)),
+    hjust = 1.15,
+    color = "white",
+    fontface = "bold",
+    size = 3.7
+  ) +
+  scale_x_continuous(
+    breaks = c(0, 0.5, 1),
+    labels = scales::label_percent(),
+    limits = c(0, 1),
+    expand = expansion(mult = 0)
+  ) +
+  labs(
+    title = "Who sent waste away for treatment?",
+    subtitle = "Pratt Paper's share of NYC's reported total",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+patchwork::wrap_plots(site_comparison, pratt_share_chart, widths = c(2.3, 1)) +
+  patchwork::plot_annotation(
+    title = "Chemical releases and waste sent for treatment",
+    caption = paste(
+      "Dashed lines mark 2019. The two rows use different pound scales.",
+      "Source: EPA Toxics Release Inventory Basic Data Files."
+    )
+  )
+```
+
+## What does this tell us about waste and pollution in NYC?
+
+I started with what sounded like a simple result. The 19 facilities I compared reported about 22% less in on-site releases in 2024 than in 2014. What surprised me was that when I took out the three facilities with the biggest drops, the remaining 16 actually reported about 6.5% more. Brooklyn Navy Yard Cogeneration had the biggest drop. Looking at the facilities one by one helped me see how much a few sites shaped the overall decline.
+
+I saw something similar when I looked at waste sent elsewhere for treatment. Pratt Paper accounted for almost all of the reported total in 2019, and its share stayed above 97% every year through 2024. That brought me back to our team’s question about waste and pollution in NYC. The citywide totals showed me how much changed, while the facility records helped me see who drove those changes and where I’d look next. For Pratt Paper, I’d want to follow the waste after it left the mill to understand what happened to it.
+
+### What are the limits of this analysis?
+
+I used reported pounds to measure how much chemical mass was released. This scope leaves out dioxin and dioxin-like compounds reported in grams and facilities outside the TRI reporting program. A facility can change what it reports for several reasons, including changes in production or in what it is required to report. The matched comparison holds the list of sites fixed, but differences in which chemicals they report can still affect the result. To understand what a change in those pounds meant for nearby communities, I would need to know which chemicals were released, whether they went into air, water, or land, and how people might have been exposed. The annual totals also depend on which facilities filed reports. Following the same 18 facilities helped me check how much of the broad pattern was visible within a stable group.
+
+If I continued this project, I would break down the largest declines by chemical and release pathway. For the off-site treatment findings, I would look for records showing where Pratt Paper sent the waste and how it was handled there. Those two steps would help our group connect changes in what facilities reported to what happened at the sites and at the places that received their waste.
