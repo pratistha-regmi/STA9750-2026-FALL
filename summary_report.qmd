@@ -10,15 +10,20 @@ format:
     smooth-scroll: true
     embed-resources: true
 ---
+
 ## Why we looked at this
 
-Of the 2.96 million tons of regular trash New York City collected in 2023, we estimated that about **750,000 tons was food**. That’s roughly one out of every four tons. What stood out to us was how much food was still going out with regular trash and what could happen to it after collection. Food can produce methane as it breaks down in a landfill. In 2020, the EPA estimated that food waste accounted for 58% of the methane released into the atmosphere from municipal solid waste landfills across the U.S. [EPA study](https://www.epa.gov/land-research/quantifying-methane-emissions-landfilled-food-waste)
+Our project explores waste generation, waste management, and their relationship with environmental pollution in New York City. We examine different waste streams, from everyday household trash and recyclable materials to industrial chemical waste, to understand how the city manages what it throws away.
 
-That made us want to look beyond how many tons the city picked up. How much food was collected separately for composting? Where did industrial facilities send their chemical waste? And did neighborhoods that collected more waste also have higher levels of air pollution? These questions led us to our main question.
+When we started this project, we thought NYC's waste problem was primarily about how much the city throws away. However, as we explored the data, we realized that what the city throws away, where it ends up, and how it is managed are equally important.
+
+For example, of the 2.96 million tons of regular trash collected in 2023, we estimated that about 750,000 tons was food waste. This raised questions about how much waste could be diverted from landfills, how industrial facilities handle their chemical waste, and whether patterns in waste collection correspond to differences in reported air quality across neighborhoods. These questions shaped our overall analytical approach.
+
+This motivated us to investigate our overarching question:
 
 **How have the growth and management of waste contributed to environmental pollution in New York City?**
 
-We looked at what New Yorkers threw away, how the city and industrial facilities handled different kinds of waste, and what neighborhood air-quality data could tell us. Together, those pieces helped us understand what happens after waste is collected and where we would need more information to connect it to pollution.
+To answer this question, we brought together sanitation records, waste composition studies, EPA industrial facility reports, public recycling data, and neighborhood air quality data to examine different aspects of NYC's waste system and its potential environmental impacts.
 
 ## What we looked at
 
@@ -26,7 +31,7 @@ We used NYC Department of Sanitation (DSNY) records to look at two things. The m
 
 For industrial waste, we used EPA Toxics Release Inventory records from 2014 to 2024. These records show what reporting facilities released on site and what they sent elsewhere for treatment. For neighborhood air quality, we compared DSNY collection totals with measurements of fine particles, nitrogen dioxide, and black carbon across community districts.
 
-The datasets cover different kinds of waste and different time periods. We used each one to answer the question it was suited for and brought the findings together at the end.
+The datasets cover different kinds of waste across different time periods and districts. We used each one to answer the question it was suited for and brought the findings together at the end.
 
 **Data sources**
 
@@ -37,14 +42,16 @@ The datasets cover different kinds of waste and different time periods. We used 
 - [EPA Toxics Release Inventory](https://www.epa.gov/toxics-release-inventory-tri-program/tri-basic-data-files-calendar-years-1987-present)
 - [NYC Air Quality and Health Impacts](https://data.cityofnewyork.us/Environment/Air-Quality-and-Health-Impacts/c3uy-2p5r/about_data)
 - [NYC Black Carbon Concentration](https://a816-dohbesp.nyc.gov/IndicatorPublic/data-explorer/air-quality/?id=2024&MeasureID=1428&GeoType=CD&TimePeriodID=334&overlay=none)
+- [2020 Census Tracts to 2020 NTAs and 2020 CDTAs Relationships Table](https://data.cityofnewyork.us/City-Government/2020-Census-Tracts-to-2020-NTAs-and-CDTAs-Equivale/hm78-6dwm/about_data)
 
 ## How we answered our question
 
 - **SQ1.** How has the mix of NYC’s household waste changed over time?
 - **SQ2.** Which materials make up the most household waste, and where do they end up?
 - **SQ3.** How did reported chemical releases and waste treatment change at NYC industrial facilities from 2014 to 2024?
-- **SQ4.** Which NYC districts collected the most waste, and how did collection relate to air quality?
+- **SQ4.** Which NYC areas generates the most waste on a ranking basis and is there a relation to environmental pollution?
 - **SQ5.** Did boroughs with more public recycling bins collect a larger share of their recyclable materials?
+
 
 ## What changed inside NYC’s trash bags (SQ1 + SQ2)
 
@@ -89,11 +96,16 @@ The one pound released at the mill and the 571,000 pounds sent elsewhere describ
 
 ## What we saw in neighborhood air quality (SQ4)
 
-Queens Community Districts 7 and 12 were among the three districts that collected the most waste in 2024. Bronx Community District 2 was also among the top five. We wanted to see whether districts with higher collection totals also had higher levels of fine particles (PM2.5), nitrogen dioxide, and black carbon.
+Queens 07, Brooklyn 11, and Queens 12 were the top three community districts that collected the most waste in 2024. We wanted to see whether districts with higher collection totals also had higher levels of fine particles (PM2.5), nitrogen dioxide (NO2), and black carbon (BC).
 
-We found weak relationships for all three pollutants. The correlations were about −0.29 for PM2.5, −0.31 for nitrogen dioxide, and −0.23 for black carbon. In the PM2.5 chart, the line slopes slightly downward, but the dots are spread out. The relationships remained weak after we checked whether a few unusual districts were affecting the results.
+We found weak relationships for all three pollutants. The correlations were about −0.29 for PM2.5, −0.31 for NO2, and −0.23 for BC. After we excluded a few "influential" districts that were affecting the results, we found that the relationships for PM2.5 and NO2 became weaker, while for BC it became stronger. The correlations were about -0.15, -0.19, and -0.31 for PM2.5, NO2, and BC respectively. 
+
+The three scatter plots below depicts our original correlation.
 
 ![Waste collected and average PM2.5 levels by NYC community district in 2024. Each dot represents one district.](sq4-pm25.webp)
+![Waste collected and average NO2 levels by NYC community district in 2024. Each dot represents one district.](sq4-no2.webp.jpeg)
+
+![Waste collected and average BC levels by NYC community district in 2024. Each dot represents one district.](sq4-bc.webp.jpeg)
 
 This comparison used the amount picked up in each district. A truck can pick up waste in one neighborhood and drive through others on its way to a transfer station. To understand how waste hauling relates to what residents breathe, we would need to know which routes the trucks take, how often they travel, and what other sources of pollution are nearby.
 
@@ -147,10 +159,10 @@ We would also want to follow the waste after it leaves the curb or the facility.
 
 ## Individual reports
 
-- **SQ1.** 
-- **SQ2.** 
+- **SQ1.** [How has the composition of waste generated in New York City changed over time?](https://afiyanika.github.io/STA9750-2026-FALL/individual_report.html) — Afiya Afnin Anika
+- **SQ2.** [Which products, materials, and packaging categories contribute most to waste generation in NYC, and how do their waste-management outcomes differ?](https://dceesay2100.github.io/STA9750-2026-FALL/individual_report.html) — Dembo Ceesay
 - **SQ3.** [Where Does NYC’s Industrial Chemical Waste Go?](individual_report.html) — Pratistha Regmi
-- **SQ4.** 
+- **SQ4.** [Which NYC areas generates the most waste on a ranking basis and is there a relation to environmental pollution?](https://t-jewel.github.io/STA9750-2026-FALL/individual_report.html) - Taoheed Jewel
 - **SQ5.** 
 
 *Published links are pending.*
