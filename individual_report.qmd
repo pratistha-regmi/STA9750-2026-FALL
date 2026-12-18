@@ -726,3 +726,7 @@ I saw something similar when I looked at waste sent elsewhere for treatment. Pra
 I used reported pounds to measure how much chemical mass was released. This scope leaves out dioxin and dioxin-like compounds reported in grams and facilities outside the TRI reporting program. A facility can change what it reports for several reasons, including changes in production or in what it is required to report. The matched comparison holds the list of sites fixed, but differences in which chemicals they report can still affect the result. To understand what a change in those pounds meant for nearby communities, I would need to know which chemicals were released, whether they went into air, water, or land, and how people might have been exposed. The annual totals also depend on which facilities filed reports. Following the same 18 facilities helped me check how much of the broad pattern was visible within a stable group.
 
 If I continued this project, I would break down the largest declines by chemical and release pathway. For the off-site treatment findings, I would look for records showing where Pratt Paper sent the waste and how it was handled there. Those two steps would help our group connect changes in what facilities reported to what happened at the sites and at the places that received their waste.
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+I used ChatGPT to help me understand R functions and troubleshoot coding errors.
+:::
