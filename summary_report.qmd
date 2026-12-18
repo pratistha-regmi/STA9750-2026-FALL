@@ -15,15 +15,15 @@ When we started this project, we thought NYC's waste problem was primarily about
 
 ## Why we looked at this
 
-Our project explores waste generation, waste management, and their relationship with environmental pollution in New York City. We examine different waste streams, from everyday household trash and recyclable materials to industrial chemical waste, to understand how the city manages what it throws away.
+Our project explores how waste generation and management relate to environmental pollution in New York City, examining household trash, recyclable materials, and industrial chemical waste.
 
 For example, of the 2.96 million tons of regular trash collected in 2023, we estimated that about 750,000 tons was food waste. This raised questions about how much waste could be diverted from landfills, how industrial facilities handle their chemical waste, and whether waste collection patterns relate to air quality across neighborhoods.
 
-This motivated us to investigate our overarching question:
+Our overarching question:
 
 **How have the growth and management of waste contributed to environmental pollution in New York City?**
 
-To answer this question, we brought together sanitation records, waste composition studies, EPA industrial facility reports, public recycling data, and neighborhood air quality data.
+We combined sanitation records, waste composition studies, EPA industrial facility reports, public recycling data, and neighborhood air quality data.
 
 ## What we looked at
 
@@ -108,7 +108,9 @@ The three scatter plots below depict our original correlations.
 
 ![Waste collection and black carbon levels by community district, 2024.](sq4-bc.webp.jpeg)
 
-This comparison used the amount picked up in each district. A truck can pick up waste in one neighborhood and drive through others on its way to a transfer station. To understand how waste hauling relates to what residents breathe, we would need to know which routes the trucks take, how often they travel, and what other sources of pollution are nearby.
+It's interesting seeing a negative relationship, because we would expect districts with high waste collection tend to have high trucking activities (relating to emission of our pollutants). However, it’s also not unusual to see a weak relationship either. It’s possible for a truck to travel fewer miles compared to other trucks but collect more waste (i.e. the waste per household may be higher in certain districts).
+
+To understand how waste hauling relates to what residents breathe, we would need to know which routes the trucks take, how often they travel, and what other sources of pollution are nearby.
 
 ## What the findings show together
 
