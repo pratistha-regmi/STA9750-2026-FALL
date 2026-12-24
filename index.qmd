@@ -47,3 +47,4 @@ This is where I share my STA 9750 projects. Mini-Project 1 explores Netflix view
 - [Mini-Project 1 →](./mp01.qmd)
 - [Mini-Project 2 →](./mp02.qmd)
 - [Mini-Project 3 →](./mp03.qmd)
+- [Mini-Project 4 →](./mp04.qmd)
