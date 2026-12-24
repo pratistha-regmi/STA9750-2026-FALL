@@ -1,5 +1,2074 @@
 ---
-title: "Mini-Project Placeholder"
+title: "Going for the Gold: Forecasting Team USA's 2028 Olympic Performance"
+author: "[**Pratistha Regmi**]{style='color: darkblue;'}"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: right
+    toc-title: "On this page"
+    smooth-scroll: true
+    embed-resources: true
+    code-fold: true
+    code-tools: true
+execute:
+  warning: false
+  message: false
 ---
 
-This is a placeholder for STA9750 Mini-Project 4. Check back soon for more!
+# Introduction
+
+With the upcoming 2028 Summer Olympics taking place in Los Angeles, it is interesting to explore how Team USA might perform based on historical Olympic results.
+
+This report examines three factors that could influence Team USA's medal count: historical performance, the advantage of hosting the Olympics, and the introduction of new sports.
+
+Using historical data from Olympedia, the analysis aims to estimate the number of gold, silver, bronze, and total medals Team USA could win in 2028.
+
+# Data Acquisition and Preparation
+
+## Data Source
+
+The data used in this analysis is obtained from [Olympedia](https://www.olympedia.org/), which provides historical records of the Summer and Winter Olympic Games.
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(rvest)
+library(httr2)
+library(fs)
+library(infer)
+library(gt)
+library(sf)
+library(necountries)
+```
+## Web Scraping and Data Collection
+
+To collect the historical Olympic data, I use the `rvest` package to extract information directly from Olympedia. The downloaded pages are stored locally to avoid repeatedly requesting the same data from the website.
+
+```{r}
+#| label: olympic-editions
+#| code-summary: "View data collection code"
+
+# Download pages with a five-second delay
+slow_download <- purrr::slowly(
+  download.file,
+  purrr::rate_delay(pause = 5)
+)
+
+# Store downloaded pages locally
+read_olympedia <- function(url) {
+
+  url <- str_remove(url, "^/")
+  cache_dir <- fs::path("data", "mp04", "olympedia_cache")
+
+  fs::dir_create(cache_dir)
+
+  cache_path <- fs::path(
+    cache_dir,
+    str_replace_all(url, "/", "_")
+  )
+
+  if (!fs::file_exists(cache_path)) {
+    slow_download(
+      paste0("https://www.olympedia.org/", url),
+      cache_path,
+      mode = "wb"
+    )
+  }
+
+  read_html(cache_path)
+}
+
+# Read the Olympic editions page
+editions_page <- read_olympedia("editions")
+
+# Extract the available tables
+edition_tables <- editions_page |>
+  html_elements("table") |>
+  html_table()
+```
+## Historical Olympic Games
+
+```{r}
+#| label: extract-editions
+#| code-summary: "View Olympic editions extraction"
+
+# Extract the HTML tables
+edition_nodes <- editions_page |>
+  html_elements("table")
+
+# Create a function to extract Olympic edition details
+extract_editions <- function(table, season) {
+
+  rows <- table |> html_elements("tr")
+
+  tibble(
+    season = season,
+    olympiad = rows |>
+      html_element("td:nth-of-type(1)") |>
+      html_text2(),
+    year = rows |>
+      html_element("td:nth-of-type(2)") |>
+      html_text2() |>
+      as.integer(),
+    city = rows |>
+      html_element("td:nth-of-type(3)") |>
+      html_text2(),
+    edition_id = rows |>
+      html_element("td:nth-of-type(2) a") |>
+      html_attr("href") |>
+      str_extract("(?<=/editions/)\\d+") |>
+      as.integer(),
+    host_country = rows |>
+      html_element("td:nth-of-type(4) img") |>
+      html_attr("src") |>
+      str_extract("[A-Z]{3}(?=\\.(svg|png))"),
+    row_text = html_text2(rows)
+  ) |>
+    filter(
+      !is.na(year),
+      !is.na(edition_id),
+      year <= 2026,
+      !str_detect(row_text, regex("not held|cancelled|canceled",
+                                  ignore_case = TRUE))
+    ) |>
+    mutate(
+      olympiad = as.integer(as.roman(olympiad))
+    ) |>
+    select(-row_text)
+}
+
+# Combine Summer and Winter Olympic Games
+olympic_editions <- map2_dfr(
+  edition_nodes[1:2],
+  c("Summer", "Winter"),
+  extract_editions
+)
+
+# Display a sample of recent Olympic Games
+olympic_editions |>
+  group_by(season) |>
+  slice_max(year, n = 3, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(season, year) |>
+  gt() |>
+  tab_header(
+    title = "Historical Olympic Games",
+    subtitle = "Recent Summer and Winter editions"
+  ) |>
+  cols_label(
+    season = "Season",
+    olympiad = "Olympiad",
+    year = "Year",
+    city = "Host City",
+    edition_id = "Edition ID",
+    host_country = "Country Code"
+  ) |>
+  tab_source_note(source_note = "Source: Olympedia")
+```
+
+## Olympic Medal Disciplines
+
+After collecting information about each Olympic edition, I extract the medal disciplines associated with each Games. This allows me to examine medal performance across different sports and identify how the Olympic program has changed over time.
+
+```{r}
+#| label: extract-disciplines
+#| code-summary: "View Olympic discipline extraction"
+
+# Extract medal disciplines from an Olympic edition
+extract_disciplines <- function(edition_id) {
+
+  page <- read_olympedia(
+    paste0("editions/", edition_id)
+  )
+
+  discipline_table <- page |>
+    html_element(
+      xpath = "//*[self::h2 or self::h3][normalize-space(.) = 'Medal Disciplines']/following::table[1]"
+    )
+
+  links <- discipline_table |>
+    html_elements("a[href*='/sports/']")
+
+  results <- tibble(
+    discipline = html_text2(links),
+    sport_url = html_attr(links, "href")
+  ) |>
+    distinct()
+
+  if (nrow(results) == 0) {
+    stop(paste("No disciplines found for edition", edition_id))
+  }
+
+  results
+}
+
+# Test the function using the 1896 Olympics
+test_disciplines <- extract_disciplines(1)
+
+stopifnot(nrow(test_disciplines) == 10)
+
+# Collect disciplines across all Olympic editions
+olympic_disciplines <- olympic_editions |>
+  mutate(
+    disciplines = map(edition_id, extract_disciplines)
+  ) |>
+  unnest(disciplines)
+```
+## Medal Results by Discipline
+
+```{r}
+#| label: extract-medals
+#| code-summary: "View medal results extraction"
+
+# Extract the medal table for an individual discipline
+extract_medals <- function(sport_url) {
+
+  page <- read_olympedia(sport_url)
+
+  medal_table <- page |>
+    html_element(
+      xpath = "//*[self::h2 or self::h3][normalize-space(.) = 'Medal table']/following::table[1]"
+    )
+# Handle disciplines without a medal table
+if (inherits(medal_table, "xml_missing")) {
+
+  headings <- page |>
+    html_elements("h1, h2, h3") |>
+    html_text2()
+
+  if (!"Events" %in% headings) {
+    stop(paste("Unexpected page:", sport_url))
+  }
+
+  return(tibble(
+    country = character(),
+    country_code = character(),
+    gold = integer(),
+    silver = integer(),
+    bronze = integer(),
+    total = integer()
+  ))
+}
+  rows <- medal_table |> html_elements("tr")
+
+  results <- tibble(
+    country = rows |>
+      html_element("td:nth-of-type(1)") |>
+      html_text2(),
+    country_code = rows |>
+      html_element("td:nth-of-type(2)") |>
+      html_text2(),
+    gold = rows |>
+      html_element("td:nth-of-type(3)") |>
+      html_text2() |> as.integer(),
+    silver = rows |>
+      html_element("td:nth-of-type(4)") |>
+      html_text2() |> as.integer(),
+    bronze = rows |>
+      html_element("td:nth-of-type(5)") |>
+      html_text2() |> as.integer(),
+    total = rows |>
+      html_element("td:nth-of-type(6)") |>
+      html_text2() |> as.integer()
+  ) |>
+    filter(!is.na(country_code), !is.na(total))
+
+  if (nrow(results) == 0) {
+    stop(paste("No medal results found for", sport_url))
+  }
+
+  results
+}
+
+# Test the extraction on Athletics in 1896
+test_medals <- extract_medals("editions/1/sports/ATH")
+
+# Collect medal results across all Olympic disciplines
+olympic_medals <- olympic_disciplines |>
+  mutate(
+    medals = map(sport_url, extract_medals, .progress = TRUE)
+  ) |>
+  unnest(medals)
+# Identify disciplines without extracted medal results
+missing_medal_tables <- anti_join(
+  olympic_disciplines,
+  olympic_medals,
+  by = "sport_url"
+)
+# Save the combined dataset locally
+write_csv(
+  olympic_medals,
+  "data/mp04/olympic_medals.csv"
+)
+```
+## Country Code Standardization
+
+Olympedia uses country codes that do not always match international ISO standards. Before proceeding with the analysis, I identify these differences and standardize the country codes to integrate the medal results with geographical data.
+
+```{r}
+#| label: country-standardization
+#| code-summary: "View country code validation"
+
+world_map <- necountries::countries()
+
+country_lookup <- world_map |>
+  sf::st_drop_geometry() |>
+  select(iso3, country) |>
+  distinct()
+
+olympic_codes <- bind_rows(
+  olympic_medals |> select(country_code),
+  olympic_editions |>
+    transmute(country_code = host_country)
+) |>
+  distinct()
+
+unmatched_codes <- olympic_codes |>
+  anti_join(
+    country_lookup,
+    by = c("country_code" = "iso3")
+  )
+```
+## Cleaning and Integrating Country Data
+
+Historical changes in national borders and differences between Olympic and ISO country codes create inconsistencies in the dataset. I standardize identifiable country codes while retaining the original Olympic identifiers for historical analysis.
+
+```{r}
+#| label: clean-country-codes
+#| code-summary: "View country standardization and integration"
+
+# Map Olympic country codes to standard geographical codes
+code_map <- c(
+  GER = "DEU", GRE = "GRC", SUI = "CHE",
+  DEN = "DNK", NED = "NLD", RSA = "ZAF",
+  MON = "MCO", POR = "PRT", URU = "URY",
+  HAI = "HTI", CHI = "CHL", PHI = "PHL",
+  LAT = "LVA", SRI = "LKA", PUR = "PRI",
+  IRI = "IRN", URS = "RUS", BUL = "BGR",
+  BAH = "BHS", TPE = "TWN", NGR = "NGA",
+  GDR = "DEU", FRG = "DEU", BOH = "CZE",
+  MGL = "MNG", NIG = "NER", BER = "BMU",
+  TAN = "TZA", ZIM = "ZWE", ALG = "DZA",
+  ZAM = "ZMB", INA = "IDN", ISV = "VIR",
+  CRC = "CRI", MAS = "MYS", CRO = "HRV",
+  SLO = "SVN", TGA = "TON", KSA = "SAU",
+  BAR = "BRB", VIE = "VNM", KUW = "KWT",
+  PAR = "PRY", UAE = "ARE", TOG = "TGO",
+  SUD = "SDN", MRI = "MUS", SAM = "WSM",
+  GRN = "GRD", BOT = "BWA", GUA = "GTM",
+  FIJ = "FJI", BUR = "BFA"
+)
+
+# Standardize codes while preserving original identifiers
+standardize_code <- function(x) {
+  coalesce(unname(code_map[x]), x)
+}
+
+clean_medals <- olympic_medals |>
+  mutate(
+    iso_code = standardize_code(country_code),
+    host_iso = standardize_code(host_country)
+  )
+
+# Identify remaining geographical mismatches
+remaining_codes <- clean_medals |>
+  distinct(iso_code, country) |>
+  anti_join(country_lookup, by = c("iso_code" = "iso3"))
+
+# Integrate standardized country information
+clean_medals <- clean_medals |>
+  left_join(
+    country_lookup |>
+      distinct(iso3, .keep_all = TRUE) |>
+      rename(mapped_country = country),
+    by = c("iso_code" = "iso3")
+  )
+```
+
+Historical and multinational teams that cannot reasonably be assigned to a single modern country remain in the original dataset but may not appear in geographical visualizations. Assigning historical entities such as the Soviet Union to modern countries is a simplifying assumption.
+
+## Geographical Distribution of Olympic Medals
+
+```{r}
+#| label: fig-world-medals
+#| code-summary: "View geographical visualization code"
+#| fig-cap: "Geographical distribution of gold medals at the 2024 Paris Olympics."
+#| fig-width: 10
+#| fig-height: 5.5
+
+# Aggregate gold medals by country
+medals_2024 <- clean_medals |>
+  filter(year == 2024, season == "Summer") |>
+  group_by(iso_code) |>
+  summarise(
+    gold_medals = sum(gold, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Join medal results to geographical boundaries
+medal_map <- world_map |>
+  left_join(medals_2024, by = c("iso3" = "iso_code"))
+
+# Create world map
+ggplot(medal_map) +
+  geom_sf(
+    aes(fill = gold_medals),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    option = "C",
+    trans = "sqrt",
+    na.value = "#E6E6E6",
+    name = "Gold medals"
+  ) +
+  labs(
+    title = "Where Did Olympic Gold Go in 2024?",
+    subtitle = "Gold medal distribution across countries at the Paris Olympics",
+    caption = "Source: Olympedia and Natural Earth"
+  ) +
+  theme_void() +
+  theme(
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 11),
+    legend.position = "bottom",
+    plot.caption = element_text(color = "grey40")
+  )
+```
+
+# Exploratory Data Analysis
+
+## Historical Performance of Team USA
+
+Before forecasting future medal counts, it is important to understand how Team USA has performed historically. I focus on the Summer Olympics from 1960 onward to establish a baseline that is more relevant to the upcoming 2028 Games.
+
+```{r}
+#| label: usa-baseline
+#| code-summary: "View Team USA historical analysis"
+#| fig-width: 10
+#| fig-height: 5
+
+# Aggregate medal counts by Olympic edition and country
+edition_totals <- clean_medals |>
+  mutate(
+    team_code = if_else(country_code == "URS", "RUS", country_code)
+  ) |>
+  group_by(edition_id, season, year, city, host_country, team_code) |>
+  summarise(
+    across(c(gold, silver, bronze, total), sum),
+    .groups = "drop"
+  )
+
+# Establish Team USA's historical baseline
+baseline_usa <- edition_totals |>
+  filter(
+    season == "Summer",
+    team_code == "USA",
+    year >= 1960
+  ) |>
+  arrange(year)
+
+# Calculate key statistics
+usa_avg_gold <- mean(baseline_usa$gold)
+usa_best <- baseline_usa |>
+  slice_max(total, n = 1, with_ties = FALSE)
+
+usa_2024 <- baseline_usa |>
+  filter(year == 2024)
+
+# Consistent visualization theme
+olympic_theme <- theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 15),
+    plot.subtitle = element_text(color = "grey35"),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom"
+  )
+
+# Visualize medal performance over time
+baseline_usa |>
+  pivot_longer(
+    cols = c(gold, silver, bronze),
+    names_to = "medal",
+    values_to = "count"
+  ) |>
+  ggplot(aes(year, count, color = medal)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_color_manual(
+    values = c(
+      gold = "#D4A017",
+      silver = "#778899",
+      bronze = "#A66B3D"
+    ),
+    breaks = c("gold", "silver", "bronze"),
+    labels = c("Gold", "Silver", "Bronze")
+  ) +
+  scale_x_continuous(breaks = seq(1960, 2024, 8)) +
+  labs(
+    title = "Team USA's Olympic Medal Performance",
+    subtitle = "Summer Olympic editions from 1960 to 2024 with US medal records",
+    x = "Olympic year",
+    y = "Medals won",
+    color = NULL,
+    caption = "Source: Olympedia"
+  ) +
+  olympic_theme
+
+# Display the five strongest Olympic performances
+baseline_usa |>
+  slice_max(total, n = 5, with_ties = FALSE) |>
+  select(year, city, gold, silver, bronze, total) |>
+  gt() |>
+  tab_header(
+    title = "Team USA's Five Strongest Summer Olympics",
+    subtitle = "Ranked by total medals won since 1960"
+  ) |>
+  cols_label(
+    year = "Year",
+    city = "Host City",
+    gold = "Gold",
+    silver = "Silver",
+    bronze = "Bronze",
+    total = "Total"
+  ) |>
+  data_color(
+    columns = total,
+    palette = c("#FFFFFF", "#A7D8CC")
+  ) |>
+  tab_source_note(source_note = "Source: Olympedia")
+```
+
+### Key Findings
+
+- On average, Team USA won approximately `r round(usa_avg_gold, 1)` gold medals per Summer Olympics in the selected historical period.
+- Gold medal performance ranged from `r min(baseline_usa$gold)` to `r max(baseline_usa$gold)` medals, indicating considerable variation across Olympic editions.
+- Team USA's strongest overall performance occurred in `r usa_best$year`, with `r usa_best$total` total medals.
+- In the most recent Summer Olympics in Paris, Team USA won `r usa_2024$gold` gold medals and `r usa_2024$total` total medals.
+
+The 1980 Olympics are omitted from this baseline because Team USA did not participate.
+Interestingly, Team USA achieved its strongest performance within the selected historical period while hosting the 1984 Los Angeles Olympics, making this edition particularly relevant to the upcoming 2028 Games. However, the 1984 boycott by several countries should also be considered when interpreting this result.
+
+## The Host Country Advantage
+
+Hosting the Olympics may provide an advantage through increased investment, familiarity with the environment, and support from local spectators. To examine this effect, I compare each host country's medal performance with its performance at the previous Olympics of the same season.
+
+```{r}
+#| label: host-country-effect
+#| code-summary: "View host country comparison"
+#| fig-width: 10
+#| fig-height: 5
+
+# Identify previous Olympic editions within each season
+edition_pairs <- olympic_editions |>
+  group_by(season) |>
+  arrange(year, .by_group = TRUE) |>
+  mutate(
+    prior_edition_id = lag(edition_id),
+    host_team = if_else(host_country == "URS", "RUS", host_country)
+  ) |>
+  ungroup() |>
+  filter(!is.na(prior_edition_id))
+
+# Reshape medal counts into long format
+edition_medals_long <- edition_totals |>
+  pivot_longer(
+    cols = c(gold, silver, bronze, total),
+    names_to = "medal",
+    values_to = "medal_count"
+  ) |>
+  select(edition_id, team_code, medal, medal_count)
+
+# Compare current and previous medal performance
+host_performance <- edition_pairs |>
+  crossing(medal = c("gold", "silver", "bronze", "total")) |>
+  left_join(
+    edition_medals_long,
+    by = c(
+      "edition_id",
+      "host_team" = "team_code",
+      "medal"
+    )
+  ) |>
+  rename(current_medals = medal_count) |>
+  left_join(
+    edition_medals_long,
+    by = c(
+      "prior_edition_id" = "edition_id",
+      "host_team" = "team_code",
+      "medal"
+    )
+  ) |>
+  rename(previous_medals = medal_count) |>
+  mutate(
+    current_medals = coalesce(current_medals, 0),
+    previous_medals = coalesce(previous_medals, 0),
+    pct_change = if_else(
+      previous_medals > 0,
+      (current_medals - previous_medals) / previous_medals,
+      NA_real_
+    )
+  )
+
+# Focus on recent Olympic editions
+host_effect <- host_performance |>
+  filter(year >= 1960, !is.na(pct_change))
+
+host_gold <- host_effect |>
+  filter(medal == "gold")
+
+host_gold_best <- host_gold |>
+  slice_max(pct_change, n = 1, with_ties = FALSE)
+
+# Visualize changes in gold medal performance
+ggplot(host_gold, aes(year, pct_change, color = season)) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "grey45"
+  ) +
+  geom_point(size = 3, alpha = 0.85) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  scale_color_manual(
+    values = c(Summer = "#D4A017", Winter = "#327A9C")
+  ) +
+  labs(
+    title = "Does Hosting Improve Olympic Performance?",
+    subtitle = "Change in gold medals compared with the previous same-season Olympics",
+    x = "Olympic year",
+    y = "Change in gold medals",
+    color = "Season",
+    caption = "Source: Olympedia"
+  ) +
+  olympic_theme
+
+# Summarize the host advantage by medal category
+host_summary <- host_effect |>
+  group_by(medal) |>
+  summarise(
+    observations = n(),
+    avg_change = mean(pct_change),
+    median_change = median(pct_change),
+    improved = mean(pct_change > 0),
+    .groups = "drop"
+  )
+
+host_summary |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total")
+    )
+  ) |>
+  arrange(medal) |>
+  mutate(medal = str_to_title(as.character(medal))) |>
+  gt() |>
+  tab_header(
+    title = "Historical Host Country Advantage",
+    subtitle = "Summer and Winter Olympic editions since 1960"
+  ) |>
+  cols_label(
+    medal = "Medal Category",
+    observations = "Observations",
+    avg_change = "Average Change",
+    median_change = "Median Change",
+    improved = "Hosts Improving"
+  ) |>
+  fmt_percent(
+    columns = c(avg_change, median_change, improved),
+    decimals = 1
+  ) |>
+  tab_source_note(source_note = "Source: Olympedia")
+```
+
+### Key Findings
+
+- Host countries experienced an average gold medal change of `r scales::percent(mean(host_gold$pct_change), accuracy = 0.1)` compared with their previous Olympic performance.
+- Approximately `r scales::percent(mean(host_gold$pct_change > 0), accuracy = 0.1)` of eligible host countries improved their gold medal performance.
+- The largest percentage increase was observed in `r host_gold_best$city` in `r host_gold_best$year`, with an increase of `r scales::percent(host_gold_best$pct_change, accuracy = 0.1)`.
+- The median change in gold medals was `r scales::percent(median(host_gold$pct_change), accuracy = 0.1)`, providing another measure of typical host country performance that is less sensitive to extreme observations.
+
+Percentage changes are calculated only when the host country had a positive medal count in the previous same-season Olympics, since division by zero would otherwise occur.
+
+Although the results suggest a strong hosting advantage, the difference between the mean and median indicates that extreme observations influence the average. This is particularly important when forecasting Team USA's 2028 performance, given its already strong historical medal count.
+
+## The New Sports Advantage
+
+The introduction of new Olympic disciplines may provide additional medal opportunities for host countries. To examine this potential advantage, I identify disciplines that were not included in the previous Olympics of the same season and evaluate how frequently the host country earned medals in those disciplines.
+
+```{r}
+#| label: new-sports-advantage
+#| code-summary: "View new sports analysis"
+#| fig-width: 10
+#| fig-height: 5
+
+# Create a unique index of Olympic disciplines
+discipline_index <- olympic_disciplines |>
+  mutate(
+    sport_code = str_extract(sport_url, "[^/]+$")
+  ) |>
+  distinct(edition_id, sport_code, .keep_all = TRUE) |>
+  select(edition_id, sport_code, discipline, sport_url)
+
+# Identify disciplines absent from the previous Olympics
+new_disciplines <- edition_pairs |>
+  select(edition_id, prior_edition_id, season,
+         year, city, host_team) |>
+  inner_join(discipline_index, by = "edition_id") |>
+  anti_join(
+    discipline_index,
+    by = c(
+      "prior_edition_id" = "edition_id",
+      "sport_code" = "sport_code"
+    )
+  ) |>
+  anti_join(missing_medal_tables, by = "sport_url")
+
+# Summarize medal results by discipline and country
+discipline_host_medals <- clean_medals |>
+  mutate(
+    sport_code = str_extract(sport_url, "[^/]+$"),
+    team_code = if_else(country_code == "URS",
+                        "RUS", country_code)
+  ) |>
+  group_by(edition_id, sport_code, team_code) |>
+  summarise(
+    across(c(gold, silver, bronze, total), sum),
+    .groups = "drop"
+  )
+
+# Identify host country medal performance
+new_sport_performance <- new_disciplines |>
+  left_join(
+    discipline_host_medals,
+    by = c(
+      "edition_id",
+      "sport_code",
+      "host_team" = "team_code"
+    )
+  ) |>
+  mutate(
+    across(c(gold, silver, bronze, total),
+           ~ coalesce(.x, 0))
+  )
+
+# Prepare data for statistical analysis
+new_sport_effect <- new_sport_performance |>
+  filter(year >= 1960) |>
+  pivot_longer(
+    cols = c(gold, silver, bronze, total),
+    names_to = "medal",
+    values_to = "count"
+  ) |>
+  mutate(won = count > 0)
+
+# Calculate historical medal-winning probabilities
+new_sport_summary <- new_sport_effect |>
+  group_by(medal) |>
+  summarise(
+    opportunities = n(),
+    wins = sum(won),
+    probability = mean(won),
+    .groups = "drop"
+  ) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  ) |>
+  arrange(medal)
+
+# Visualize medal-winning probabilities
+ggplot(new_sport_summary,
+       aes(x = medal, y = probability, fill = medal)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(
+    aes(label = scales::percent(probability, accuracy = 0.1)),
+    vjust = -0.5,
+    size = 4
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Gold" = "#D4A017",
+      "Silver" = "#83919E",
+      "Bronze" = "#A97142",
+      "Total" = "#315C80"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    limits = c(0, 1)
+  ) +
+  labs(
+    title = "Do Hosts Win Medals in New Olympic Disciplines?",
+    subtitle = "Historical medal-winning probabilities since 1960",
+    x = NULL,
+    y = "Probability of winning a medal",
+    caption = "Source: Olympedia"
+  ) +
+  olympic_theme
+
+# Present a formatted summary table
+new_sport_summary |>
+  gt() |>
+  tab_header(
+    title = "Host Country Performance in New Disciplines",
+    subtitle = "Summer and Winter Olympics since 1960"
+  ) |>
+  cols_label(
+    medal = "Medal Category",
+    opportunities = "New Disciplines",
+    wins = "Disciplines with Medals",
+    probability = "Winning Probability"
+  ) |>
+  fmt_percent(
+    columns = probability,
+    decimals = 1
+  ) |>
+  tab_source_note(source_note = "Source: Olympedia")
+```
+
+### Key Findings
+
+- Since 1960, the analysis identified `r nrow(filter(new_sport_effect, medal == "total"))` new discipline opportunities across the Summer and Winter Olympics.
+
+- Host countries won at least one gold medal in approximately `r scales::percent(mean(new_sport_effect$won[new_sport_effect$medal == "gold"]), accuracy = 0.1)` of these opportunities.
+
+- Silver medals had the highest observed winning probability at `r scales::percent(mean(new_sport_effect$won[new_sport_effect$medal == "silver"]), accuracy = 0.1)`, while bronze medals had the lowest at `r scales::percent(mean(new_sport_effect$won[new_sport_effect$medal == "bronze"]), accuracy = 0.1)`.
+
+- Overall, host countries won at least one medal in `r scales::percent(mean(new_sport_effect$won[new_sport_effect$medal == "total"]), accuracy = 0.1)` of the newly introduced or returning discipline opportunities.
+
+These findings suggest that new Olympic disciplines could provide additional medal opportunities for Team USA in 2028. However, historical success does not guarantee similar performance in every new event.
+
+# Statistical Inference
+
+Although exploratory analysis provides an understanding of historical Olympic performance, point estimates alone do not account for statistical uncertainty. In this section, I construct 95% confidence intervals for each of the three factors using the `infer` package.
+
+```{r}
+#| label: confidence-intervals
+#| code-summary: "View statistical inference and confidence interval calculations"
+
+# Factor 1: Historical Team USA performance
+baseline_ci <- baseline_usa |>
+  pivot_longer(
+    cols = c(gold, silver, bronze, total),
+    names_to = "medal",
+    values_to = "medal_count"
+  ) |>
+  group_by(medal) |>
+  group_modify(
+    ~ infer::t_test(
+      .x,
+      response = medal_count,
+      conf_level = 0.95
+    )
+  ) |>
+  ungroup() |>
+  select(medal, estimate, lower_ci, upper_ci) |>
+  mutate(factor_name = "Historical USA Performance")
+
+# Factor 2: Host country advantage
+host_ci <- host_effect |>
+  group_by(medal) |>
+  group_modify(
+    ~ infer::t_test(
+      .x,
+      response = pct_change,
+      conf_level = 0.95
+    )
+  ) |>
+  ungroup() |>
+  select(medal, estimate, lower_ci, upper_ci) |>
+  mutate(factor_name = "Host Country Advantage")
+
+# Factor 3: New sports advantage
+new_sport_ci <- new_sport_effect |>
+  mutate(
+    medal_result = factor(
+      if_else(won, "Yes", "No"),
+      levels = c("No", "Yes")
+    )
+  ) |>
+  group_by(medal) |>
+  group_modify(
+    ~ infer::prop_test(
+      .x,
+      response = medal_result,
+      success = "Yes",
+      conf_int = TRUE,
+      conf_level = 0.95
+    ) |>
+      mutate(estimate = mean(.x$won))
+  ) |>
+  ungroup() |>
+  select(medal, estimate, lower_ci, upper_ci) |>
+  mutate(factor_name = "New Sports Advantage")
+
+# Combine all confidence intervals
+confidence_intervals <- bind_rows(
+  baseline_ci,
+  host_ci,
+  new_sport_ci
+) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  ) |>
+  arrange(factor_name, medal)
+
+# Present confidence intervals
+confidence_intervals |>
+  mutate(
+    across(
+      c(estimate, lower_ci, upper_ci),
+      ~ if_else(
+        factor_name == "Historical USA Performance",
+        scales::number(.x, accuracy = 0.1),
+        scales::percent(.x, accuracy = 0.1)
+      )
+    )
+  ) |>
+  gt(groupname_col = "factor_name") |>
+  tab_header(
+    title = "Statistical Estimates for the 2028 Olympic Forecast",
+    subtitle = "95% confidence intervals for the three forecasting factors"
+  ) |>
+  cols_label(
+    medal = "Medal Category",
+    estimate = "Point Estimate",
+    lower_ci = "Lower Bound",
+    upper_ci = "Upper Bound"
+  ) |>
+  tab_spanner(
+    label = "95% Confidence Interval",
+    columns = c(lower_ci, upper_ci)
+  ) |>
+  tab_source_note(
+    source_note = "Source: Olympedia; calculations using infer."
+  ) |>
+  opt_row_striping()
+```
+
+## Interpretation of Confidence Intervals
+
+The confidence intervals provide a range of plausible values for the underlying parameters of each forecasting factor.
+
+- **Historical Team USA Performance:** The estimated average gold medal count is 41.5, with a 95% confidence interval ranging from 35.1 to 47.9 medals.
+
+- **Host Country Advantage:** All four medal categories have positive lower confidence bounds, suggesting a positive historical association between hosting and medal performance. However, the wide confidence interval for gold medals indicates considerable uncertainty surrounding the magnitude of this advantage.
+
+- **New Sports Advantage:** The estimated probability of a host country winning at least one medal in a new discipline is 54.5%, with a 95% confidence interval ranging from 39.0% to 69.3%.
+
+Rather than relying solely on point estimates, the following simulation incorporates uncertainty from all three factors to construct a forecast for Team USA's 2028 Olympic performance.
+
+These confidence intervals estimate historical population parameters and should not be interpreted as guaranteed outcomes for the 2028 Olympics.
+
+# Forecasting Team USA's 2028 Olympic Performance
+
+To forecast Team USA's medal performance, I combine the historical baseline, host country advantage, and new sports advantage through a Monte Carlo simulation.
+
+The forecasting model is expressed as:
+
+$$
+M_{2028} = B(1 + H) + 22P
+$$
+
+where:
+
+- $B$ represents Team USA's historical average medal count.
+- $H$ represents the estimated proportional increase associated with hosting.
+- $P$ represents the probability of winning a medal in a new discipline.
+- 22 represents the additional medal events specified in the forecasting model.
+
+Following the independence assumption, I generate one million simulated forecasts for each medal category.
+
+```{r}
+#| label: monte-carlo-forecast
+#| code-summary: "View Monte Carlo simulation and forecasting model"
+#| fig-width: 10
+#| fig-height: 6
+
+# Set seed for reproducibility
+set.seed(9750)
+
+# Number of Monte Carlo simulations
+n_sim <- 1000000
+
+# Convert a confidence interval into a normal distribution
+sample_from_ci <- function(ci, n) {
+
+  ci_mean <- (ci$lower_ci + ci$upper_ci) / 2
+
+  ci_sd <- (ci$upper_ci - ci_mean) /
+    qnorm(0.975)
+
+  rnorm(n, mean = ci_mean, sd = ci_sd)
+}
+
+# Define forecasting function
+forecast_medals <- function(medal_type) {
+
+  # Historical baseline
+  baseline_draws <- sample_from_ci(
+    baseline_ci |> filter(medal == medal_type),
+    n_sim
+  )
+
+  # Host country advantage
+  host_draws <- sample_from_ci(
+    host_ci |> filter(medal == medal_type),
+    n_sim
+  )
+
+  # New sports advantage
+  probability_draws <- sample_from_ci(
+    new_sport_ci |> filter(medal == medal_type),
+    n_sim
+  )
+
+  # Restrict probabilities to valid values
+  probability_draws <- pmin(
+    pmax(probability_draws, 0), 1
+  )
+
+  # Combine all three forecasting factors
+  simulated_medals <- baseline_draws *
+    (1 + host_draws) +
+    22 * probability_draws
+
+  # Summarize the forecast distribution
+  tibble(
+    medal = medal_type,
+    forecast = mean(simulated_medals),
+    lower_ci = quantile(simulated_medals, 0.025),
+    upper_ci = quantile(simulated_medals, 0.975)
+  )
+}
+
+# Generate forecasts for all four medal categories
+forecast_summary <- map_dfr(
+  c("gold", "silver", "bronze", "total"),
+  forecast_medals
+) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  )
+
+# Visualize predicted medal counts and uncertainty
+ggplot(
+  forecast_summary,
+  aes(x = medal, y = forecast, color = medal)
+) +
+  geom_errorbar(
+    aes(ymin = lower_ci, ymax = upper_ci),
+    width = 0.15,
+    linewidth = 1.2
+  ) +
+  geom_point(size = 5) +
+  geom_text(
+    aes(
+      y = upper_ci,
+      label = round(forecast)
+    ),
+    vjust = -1,
+    size = 4.5,
+    fontface = "bold"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Gold" = "#D4A017",
+      "Silver" = "#83919E",
+      "Bronze" = "#A97142",
+      "Total" = "#315C80"
+    )
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0.05, 0.15))
+  ) +
+  labs(
+    title = "Going for the Gold: Team USA in 2028",
+    subtitle = "Monte Carlo forecasts with approximate 95% confidence intervals",
+    x = NULL,
+    y = "Forecasted medal count",
+    caption = "Source: Olympedia and Monte Carlo simulation"
+  ) +
+  olympic_theme +
+  theme(legend.position = "none")
+
+# Present the final medal forecasts
+forecast_summary |>
+  gt() |>
+  tab_header(
+    title = "Team USA's 2028 Olympic Medal Forecast",
+    subtitle = "Results from one million simulations per medal category"
+  ) |>
+  cols_label(
+    medal = "Medal Category",
+    forecast = "Expected Medals",
+    lower_ci = "Lower Bound",
+    upper_ci = "Upper Bound"
+  ) |>
+  fmt_number(
+    columns = c(forecast, lower_ci, upper_ci),
+    decimals = 0
+  ) |>
+  tab_spanner(
+    label = "95% Confidence Interval",
+    columns = c(lower_ci, upper_ci)
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(rows = medal == "Total")
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia; Monte Carlo simulation."
+  )
+```
+
+## Interpretation of Forecast Results
+
+Based on the Monte Carlo simulation, Team USA is projected to win approximately `r round(forecast_summary$forecast[forecast_summary$medal == "Gold"])` gold medals, `r round(forecast_summary$forecast[forecast_summary$medal == "Silver"])` silver medals, and `r round(forecast_summary$forecast[forecast_summary$medal == "Bronze"])` bronze medals.
+
+The independently estimated total medal count is approximately `r round(forecast_summary$forecast[forecast_summary$medal == "Total"])`, with an approximate 95% confidence interval ranging from `r round(forecast_summary$lower_ci[forecast_summary$medal == "Total"])` to `r round(forecast_summary$upper_ci[forecast_summary$medal == "Total"])` medals.
+
+Although the results suggest that Team USA could experience substantial improvement in 2028, the forecast should be interpreted cautiously. The relatively large historical hosting advantage may lead to an overly optimistic prediction, particularly because Team USA already has a strong historical medal performance.
+
+## Model Limitations
+
+- The model assumes independence between the three forecasting factors.
+- Extreme historical observations may inflate the average hosting advantage.
+- Summer and Winter Olympic editions may differ in their hosting effects.
+- Historical discipline-level probabilities are used to approximate additional event-level medal opportunities.
+- Total medals are estimated independently from individual medal categories. Therefore, the individual forecasts do not necessarily sum to the estimated total.
+- The simulation accounts for parameter uncertainty but does not capture all sources of uncertainty in future Olympic performance.
+
+# Additional Analysis
+
+## Bootstrap-Based Forecasting
+
+The original forecasting model relies on parametric confidence intervals and normal-distribution approximations. To examine the sensitivity of these assumptions, I use bootstrap resampling to construct alternative confidence intervals and forecasts for all four medal categories.
+
+```{r}
+#| label: bootstrap-analysis
+#| code-summary: "View bootstrap resampling and forecast comparison"
+
+set.seed(9750)
+
+n_boot <- 5000
+
+# Bootstrap historical Team USA performance
+baseline_boot <- baseline_usa |>
+  pivot_longer(
+    cols = c(gold, silver, bronze, total),
+    names_to = "medal",
+    values_to = "value"
+  ) |>
+  group_by(medal) |>
+  group_modify(
+    ~ .x |>
+      infer::specify(response = value) |>
+      infer::generate(
+        reps = n_boot,
+        type = "bootstrap"
+      ) |>
+      infer::calculate(stat = "mean")
+  ) |>
+  ungroup()
+
+# Bootstrap host country advantage
+host_boot <- host_effect |>
+  group_by(medal) |>
+  group_modify(
+    ~ .x |>
+      infer::specify(response = pct_change) |>
+      infer::generate(
+        reps = n_boot,
+        type = "bootstrap"
+      ) |>
+      infer::calculate(stat = "mean")
+  ) |>
+  ungroup()
+
+# Bootstrap new sports advantage
+new_sport_boot <- new_sport_effect |>
+  mutate(
+    medal_result = if_else(won, "Yes", "No")
+  ) |>
+  group_by(medal) |>
+  group_modify(
+    ~ .x |>
+      infer::specify(
+        response = medal_result,
+        success = "Yes"
+      ) |>
+      infer::generate(
+        reps = n_boot,
+        type = "bootstrap"
+      ) |>
+      infer::calculate(stat = "prop")
+  ) |>
+  ungroup()
+
+# Construct bootstrap confidence intervals
+bootstrap_intervals <- bind_rows(
+  baseline_boot |>
+    mutate(factor_name = "Historical USA Performance"),
+
+  host_boot |>
+    mutate(factor_name = "Host Country Advantage"),
+
+  new_sport_boot |>
+    mutate(factor_name = "New Sports Advantage")
+) |>
+  group_by(factor_name, medal) |>
+  summarise(
+    estimate = mean(stat),
+    lower_ci = quantile(stat, 0.025),
+    upper_ci = quantile(stat, 0.975),
+    .groups = "drop"
+  )
+
+# Generate forecasts directly from bootstrap distributions
+bootstrap_forecast <- function(medal_type) {
+
+  baseline_draws <- baseline_boot |>
+    filter(medal == medal_type) |>
+    pull(stat)
+
+  host_draws <- host_boot |>
+    filter(medal == medal_type) |>
+    pull(stat)
+
+  sport_draws <- new_sport_boot |>
+    filter(medal == medal_type) |>
+    pull(stat)
+
+  simulated_medals <-
+    sample(baseline_draws, 100000, replace = TRUE) *
+    (1 + sample(host_draws, 100000, replace = TRUE)) +
+    22 * sample(sport_draws, 100000, replace = TRUE)
+
+  tibble(
+    medal = medal_type,
+    forecast = mean(simulated_medals),
+    lower_ci = quantile(simulated_medals, 0.025),
+    upper_ci = quantile(simulated_medals, 0.975)
+  )
+}
+
+# Apply bootstrap forecasting to all medal categories
+bootstrap_forecast_summary <- map_dfr(
+  c("gold", "silver", "bronze", "total"),
+  bootstrap_forecast
+) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  )
+
+# Compare parametric and bootstrap forecasts
+forecast_comparison <- forecast_summary |>
+  rename(
+    parametric_forecast = forecast,
+    parametric_lower = lower_ci,
+    parametric_upper = upper_ci
+  ) |>
+  left_join(
+    bootstrap_forecast_summary |>
+      rename(
+        bootstrap_forecast = forecast,
+        bootstrap_lower = lower_ci,
+        bootstrap_upper = upper_ci
+      ),
+    by = "medal"
+  ) |>
+  mutate(
+    difference = bootstrap_forecast - parametric_forecast
+  )
+
+# Present the comparison
+forecast_comparison |>
+  gt() |>
+  tab_header(
+    title = "Parametric vs. Bootstrap Forecasts",
+    subtitle = "Comparison of alternative forecasting approaches"
+  ) |>
+  cols_label(
+    medal = "Medal",
+    parametric_forecast = "Estimate",
+    parametric_lower = "Lower",
+    parametric_upper = "Upper",
+    bootstrap_forecast = "Estimate",
+    bootstrap_lower = "Lower",
+    bootstrap_upper = "Upper",
+    difference = "Difference"
+  ) |>
+  tab_spanner(
+    label = "Parametric Model",
+    columns = c(
+      parametric_forecast,
+      parametric_lower,
+      parametric_upper
+    )
+  ) |>
+  tab_spanner(
+    label = "Bootstrap Model",
+    columns = c(
+      bootstrap_forecast,
+      bootstrap_lower,
+      bootstrap_upper
+    )
+  ) |>
+  fmt_number(
+    columns = where(is.numeric),
+    decimals = 1
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia; 5,000 bootstrap resamples per factor and medal category."
+  )
+```
+### Interpretation of Bootstrap Results
+
+The bootstrap-based forecasts are consistent with the original parametric forecasts across all four medal categories. The estimated total medal count decreased slightly from `r round(forecast_comparison$parametric_forecast[forecast_comparison$medal == "Total"], 1)` to `r round(forecast_comparison$bootstrap_forecast[forecast_comparison$medal == "Total"], 1)` medals.
+
+Although the point estimates remain similar, the bootstrap confidence interval for total medals ranges from 173.3 to 294.7, compared with 161.7 to 293.3 under the parametric approach.
+
+The similarity between the point estimates suggests that the forecasts are not particularly sensitive to the normal-distribution assumption. However, bootstrapping does not eliminate the influence of extreme historical observations or address potential weaknesses in the forecasting model itself.
+
+## Model Improvement: Previous Medal Strength
+
+The original forecasting model applies an average historical hosting advantage regardless of a host country's existing medal performance. However, countries that already win a substantial number of medals may have less room for percentage growth.
+
+To examine this possibility, I introduce previous medal performance as an additional forecasting factor and use linear regression to evaluate its relationship with the historical hosting advantage.
+
+```{r}
+#| label: host-strength-analysis
+#| code-summary: "View analysis of previous medal strength"
+#| fig-width: 10
+#| fig-height: 7
+
+# Prepare historical host performance
+host_strength_data <- host_effect |>
+  group_by(medal) |>
+  mutate(
+    log_previous = log(previous_medals),
+    centered_strength = log_previous -
+      mean(log_previous)
+  ) |>
+  ungroup()
+
+# Explore the relationship between baseline strength
+# and percentage improvement
+ggplot(
+  host_strength_data,
+  aes(x = log_previous, y = pct_change)
+) +
+  geom_point(
+    color = "#315C80",
+    alpha = 0.7,
+    size = 2.5
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    color = "#D4A017",
+    fill = "#D4A017",
+    alpha = 0.15
+  ) +
+  facet_wrap(
+    ~ medal,
+    scales = "free_y",
+    labeller = label_both
+  ) +
+  scale_x_continuous(
+    breaks = log(c(1, 5, 10, 25, 50, 100)),
+    labels = c(1, 5, 10, 25, 50, 100)
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(
+    title = "Does Previous Success Influence the Hosting Advantage?",
+    subtitle = "Historical medal strength and subsequent percentage improvement",
+    x = "Medals won in the previous Olympics (log scale)",
+    y = "Change in medal performance",
+    caption = "Source: Olympedia"
+  ) +
+  olympic_theme
+
+# Estimate regression coefficients and confidence intervals
+strength_ci <- host_strength_data |>
+  group_by(medal) |>
+  group_modify(
+    ~ {
+      model <- lm(
+        pct_change ~ centered_strength,
+        data = .x
+      )
+
+      intervals <- confint(model, level = 0.95)
+
+      tibble(
+        estimate = unname(coef(model)[2]),
+        lower_ci = intervals[2, 1],
+        upper_ci = intervals[2, 2],
+        p_value = summary(model)$coefficients[2, 4],
+        intercept = unname(coef(model)[1]),
+        intercept_lower = intervals[1, 1],
+        intercept_upper = intervals[1, 2],
+        reference_strength = mean(.x$log_previous)
+      )
+    }
+  ) |>
+  ungroup()
+
+# Present regression results
+strength_ci |>
+  select(
+    medal, estimate, lower_ci,
+    upper_ci, p_value
+  ) |>
+  mutate(medal = str_to_title(medal)) |>
+  gt() |>
+  tab_header(
+    title = "Relationship Between Previous Medal Strength and Hosting Advantage"
+  ) |>
+  cols_label(
+    medal = "Medal Category",
+    estimate = "Regression Coefficient",
+    lower_ci = "Lower Bound",
+    upper_ci = "Upper Bound",
+    p_value = "P-value"
+  ) |>
+  fmt_number(
+    columns = c(estimate, lower_ci, upper_ci),
+    decimals = 3
+  ) |>
+  fmt_number(
+    columns = p_value,
+    decimals = 4
+  ) |>
+  tab_spanner(
+    label = "95% Confidence Interval",
+    columns = c(lower_ci, upper_ci)
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(source_note = "Source: Olympedia; linear regression.")
+```
+
+### Strength-Adjusted Olympic Forecast
+
+The exploratory regression suggests that previous medal strength is negatively associated with percentage improvement across all four medal categories. To allow the hosting advantage to decrease more gradually as previous performance increases, I introduce an inverse transformation of previous medal counts into the forecasting model.
+
+```{r}
+#| label: strength-adjusted-forecast
+#| code-summary: "View the improved forecasting model"
+
+set.seed(9750)
+
+# Model diminishing returns using previous medal strength
+adjusted_strength_ci <- host_effect |>
+  group_by(medal) |>
+  mutate(
+    inverse_strength = 1 / previous_medals,
+    centered_inverse = inverse_strength -
+      mean(inverse_strength)
+  ) |>
+  group_modify(
+    ~ {
+      model <- lm(
+        pct_change ~ centered_inverse,
+        data = .x
+      )
+
+      intervals <- confint(model, level = 0.95)
+
+      tibble(
+        estimate = unname(coef(model)[2]),
+        lower_ci = intervals[2, 1],
+        upper_ci = intervals[2, 2],
+        intercept = unname(coef(model)[1]),
+        intercept_lower = intervals[1, 1],
+        intercept_upper = intervals[1, 2],
+        reference_strength = mean(.x$inverse_strength),
+        p_value = summary(model)$coefficients[2, 4]
+      )
+    }
+  ) |>
+  ungroup()
+
+# Use Team USA's 2024 medal performance
+usa_recent_strength <- usa_2024 |>
+  pivot_longer(
+    cols = c(gold, silver, bronze, total),
+    names_to = "medal",
+    values_to = "previous_medals"
+  ) |>
+  select(medal, previous_medals)
+
+# Generate strength-adjusted forecasts
+forecast_adjusted <- function(medal_type) {
+
+  strength <- adjusted_strength_ci |>
+    filter(medal == medal_type)
+
+  previous <- usa_recent_strength |>
+    filter(medal == medal_type) |>
+    pull(previous_medals)
+
+  baseline_draws <- sample_from_ci(
+    baseline_ci |> filter(medal == medal_type),
+    n_sim
+  )
+
+  intercept_draws <- sample_from_ci(
+    tibble(
+      lower_ci = strength$intercept_lower,
+      upper_ci = strength$intercept_upper
+    ),
+    n_sim
+  )
+
+  slope_draws <- sample_from_ci(
+    strength,
+    n_sim
+  )
+
+  probability_draws <- sample_from_ci(
+    new_sport_ci |> filter(medal == medal_type),
+    n_sim
+  )
+
+  probability_draws <- pmin(
+    pmax(probability_draws, 0), 1
+  )
+
+  # Calculate the additional strength adjustment
+  strength_adjustment <-
+    (1 / previous) - strength$reference_strength
+
+  adjusted_host_effect <-
+    intercept_draws +
+    slope_draws * strength_adjustment
+
+  simulated_medals <-
+    baseline_draws *
+    pmax(1 + adjusted_host_effect, 0) +
+    22 * probability_draws
+
+  tibble(
+    medal = medal_type,
+    adjusted_host_change = mean(adjusted_host_effect),
+    forecast = mean(simulated_medals),
+    lower_ci = quantile(simulated_medals, 0.025),
+    upper_ci = quantile(simulated_medals, 0.975)
+  )
+}
+
+# Construct improved forecasts
+improved_forecast <- map_dfr(
+  c("gold", "silver", "bronze", "total"),
+  forecast_adjusted
+) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  )
+
+# Compare original and improved forecasts
+improved_comparison <- forecast_summary |>
+  select(medal, original_forecast = forecast) |>
+  left_join(improved_forecast, by = "medal") |>
+  mutate(
+    difference = forecast - original_forecast
+  )
+
+improved_comparison |>
+  gt() |>
+  tab_header(
+    title = "Original vs. Strength-Adjusted Forecast",
+    subtitle = "Accounting for Team USA's previous medal performance"
+  ) |>
+  cols_label(
+    medal = "Medal",
+    original_forecast = "Original",
+    adjusted_host_change = "Adjusted Host Effect",
+    forecast = "Adjusted",
+    lower_ci = "Lower",
+    upper_ci = "Upper",
+    difference = "Difference"
+  ) |>
+  fmt_percent(
+    columns = adjusted_host_change,
+    decimals = 1
+  ) |>
+  fmt_number(
+    columns = c(
+      original_forecast, forecast,
+      lower_ci, upper_ci, difference
+    ),
+    decimals = 1
+  ) |>
+  tab_spanner(
+    label = "Adjusted 95% Confidence Interval",
+    columns = c(lower_ci, upper_ci)
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia; strength-adjusted Monte Carlo simulation."
+  )
+```
+### Interpretation of the Strength-Adjusted Forecast
+
+After accounting for previous Olympic performance, the estimated hosting advantage becomes considerably smaller for Team USA.
+
+- The gold medal forecast decreases from `r round(improved_comparison$original_forecast[improved_comparison$medal == "Gold"], 1)` to `r round(improved_comparison$forecast[improved_comparison$medal == "Gold"], 1)` medals.
+- The independently estimated total medal forecast decreases from `r round(improved_comparison$original_forecast[improved_comparison$medal == "Total"], 1)` to `r round(improved_comparison$forecast[improved_comparison$medal == "Total"], 1)` medals.
+- All four medal categories exhibit a statistically significant relationship between inverse previous medal performance and subsequent percentage improvement.
+
+These findings suggest that historically strong Olympic countries may experience smaller percentage improvements when hosting the Games. However, part of this relationship may arise because percentage changes are calculated using previous medal counts as the denominator.
+
+The adjusted model provides a more conservative forecast, although historical validation is necessary to determine whether it is more accurate. Total medals are modeled independently, so the total forecast does not necessarily equal the sum of the individual medal categories.
+
+## Extra Credit: Historical Model Validation
+
+To evaluate the accuracy of the forecasting models, I conduct a historical validation using ten Summer Olympic editions from 1988 through 2024. For each edition, the models are estimated using medal results from earlier Olympic Games.
+
+The original forecasting model and the strength-adjusted model are compared using mean absolute error (MAE), root mean squared error (RMSE), and average prediction error. This comparison helps determine whether incorporating previous medal strength improves forecasting accuracy.
+
+Historical changes in the number of gold medals awarded are used as a proxy for changes in medal opportunities. Since this proxy is calculated from historical results, the validation is retrospective rather than a strictly pre-event forecast.
+
+```{r}
+#| label: historical-model-validation
+#| code-summary: "View historical model validation"
+
+# Estimate changes in medal opportunities
+edition_event_proxy <- edition_totals |>
+  group_by(edition_id) |>
+  summarise(
+    gold_awards = sum(gold, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Select ten historical Summer Olympic editions
+validation_targets <- host_performance |>
+  filter(
+    season == "Summer",
+    year >= 1988,
+    year <= 2024
+  ) |>
+  left_join(
+    edition_event_proxy |>
+      rename(current_events = gold_awards),
+    by = "edition_id"
+  ) |>
+  left_join(
+    edition_event_proxy |>
+      rename(
+        prior_edition_id = edition_id,
+        previous_events = gold_awards
+      ),
+    by = "prior_edition_id"
+  ) |>
+  mutate(
+    added_events = pmax(
+      current_events - previous_events, 0
+    )
+  )
+
+# Forecast each historical host using earlier data
+validate_forecast <- function(i) {
+
+  target <- validation_targets[i, ]
+
+  target_year <- target$year
+  target_host <- target$host_team
+  medal_type <- target$medal
+
+  # Historical medal performance of the host
+  baseline_train <- edition_totals |>
+    filter(
+      season == "Summer",
+      year >= 1960,
+      year < target_year,
+      team_code == target_host
+    )
+
+  baseline_mean <- mean(
+    baseline_train[[medal_type]],
+    na.rm = TRUE
+  )
+
+  # Historical hosting advantage
+  host_train <- host_effect |>
+    filter(
+      year < target_year,
+      medal == medal_type
+    )
+
+  average_host_effect <- mean(
+    host_train$pct_change,
+    na.rm = TRUE
+  )
+
+  # Historical new-discipline advantage
+  sport_train <- new_sport_effect |>
+    filter(
+      year < target_year,
+      medal == medal_type
+    )
+
+  sport_probability <- mean(
+    sport_train$won,
+    na.rm = TRUE
+  )
+
+  # Original forecasting model
+  original_prediction <-
+    baseline_mean *
+    pmax(1 + average_host_effect, 0) +
+    target$added_events * sport_probability
+
+  # Strength-adjusted hosting advantage
+  strength_model <- lm(
+    pct_change ~ I(1 / previous_medals),
+    data = host_train
+  )
+
+  if (target$previous_medals > 0) {
+
+    adjusted_host_effect <- predict(
+      strength_model,
+      newdata = tibble(
+        previous_medals = target$previous_medals
+      )
+    )
+
+  } else {
+
+    adjusted_host_effect <- average_host_effect
+
+  }
+
+  # Strength-adjusted forecasting model
+  adjusted_prediction <-
+    baseline_mean *
+    pmax(1 + adjusted_host_effect, 0) +
+    target$added_events * sport_probability
+
+  tibble(
+    year = target_year,
+    city = target$city,
+    host = target_host,
+    medal = medal_type,
+    actual = target$current_medals,
+    original_prediction = original_prediction,
+    adjusted_prediction = adjusted_prediction
+  )
+}
+
+# Generate historical forecasts
+validation_results <- map_dfr(
+  seq_len(nrow(validation_targets)),
+  validate_forecast
+) |>
+  mutate(
+    original_error = original_prediction - actual,
+    adjusted_error = adjusted_prediction - actual
+  )
+
+# Calculate model accuracy
+validation_metrics <- validation_results |>
+  group_by(medal) |>
+  summarise(
+    observations = n(),
+    original_mae = mean(abs(original_error)),
+    adjusted_mae = mean(abs(adjusted_error)),
+    original_rmse = sqrt(mean(original_error^2)),
+    adjusted_rmse = sqrt(mean(adjusted_error^2)),
+    original_bias = mean(original_error),
+    adjusted_bias = mean(adjusted_error),
+    .groups = "drop"
+  ) |>
+  mutate(
+    medal = factor(
+      medal,
+      levels = c("gold", "silver", "bronze", "total"),
+      labels = c("Gold", "Silver", "Bronze", "Total")
+    )
+  ) |>
+  arrange(medal)
+
+# Compare actual and predicted medal counts
+validation_results |>
+  pivot_longer(
+    cols = c(original_prediction, adjusted_prediction),
+    names_to = "model",
+    values_to = "predicted"
+  ) |>
+  mutate(
+    model = recode(
+      model,
+      original_prediction = "Original Model",
+      adjusted_prediction = "Strength-Adjusted Model"
+    )
+  ) |>
+  ggplot(aes(x = actual, y = predicted, color = model)) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_point(size = 2.8, alpha = 0.8) +
+  facet_wrap(~ medal, scales = "free") +
+  scale_color_manual(
+    values = c(
+      "Original Model" = "#D4A017",
+      "Strength-Adjusted Model" = "#315B78"
+    )
+  ) +
+  labs(
+    title = "How Accurate Are the Olympic Forecasts?",
+    subtitle = "Historical validation across ten Summer Olympic editions",
+    x = "Actual medals",
+    y = "Predicted medals",
+    color = NULL,
+    caption = "Source: Olympedia; historical forecasting models."
+  ) +
+  olympic_theme
+
+# Present model accuracy
+validation_metrics |>
+  gt() |>
+  tab_header(
+    title = "Historical Forecast Accuracy",
+    subtitle = "Comparison of original and strength-adjusted models"
+  ) |>
+  cols_label(
+    medal = "Medal",
+    observations = "Olympics",
+    original_mae = "MAE",
+    adjusted_mae = "MAE",
+    original_rmse = "RMSE",
+    adjusted_rmse = "RMSE",
+    original_bias = "Bias",
+    adjusted_bias = "Bias"
+  ) |>
+  tab_spanner(
+    label = "Original Model",
+    columns = c(
+      original_mae, original_rmse, original_bias
+    )
+  ) |>
+  tab_spanner(
+    label = "Strength-Adjusted Model",
+    columns = c(
+      adjusted_mae, adjusted_rmse, adjusted_bias
+    )
+  ) |>
+  fmt_number(
+    columns = where(is.numeric) & !observations,
+    decimals = 1
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia. Lower MAE and RMSE indicate better forecasting accuracy."
+  )
+```
+### Key Findings
+
+- The strength-adjusted model produced lower MAE and RMSE values across all four medal categories.
+- The gold medal MAE decreased from `r round(validation_metrics$original_mae[validation_metrics$medal == "Gold"], 1)` to `r round(validation_metrics$adjusted_mae[validation_metrics$medal == "Gold"], 1)` medals.
+- The total medal RMSE decreased from `r round(validation_metrics$original_rmse[validation_metrics$medal == "Total"], 1)` to `r round(validation_metrics$adjusted_rmse[validation_metrics$medal == "Total"], 1)` medals.
+- The original model tended to overestimate medal counts, while the strength-adjusted model tended to underestimate them.
+
+Overall, incorporating previous medal performance improved historical forecasting accuracy. However, the negative prediction bias of the adjusted model suggests that it may be overly conservative.
+
+### Validation-Based Forecast Uncertainty
+
+Historical prediction errors provide an additional measure of uncertainty for the 2028 forecast. I use the mean absolute error from historical validation to construct an approximate range around each model's forecast.
+
+These ranges represent typical historical prediction errors rather than formal 95% confidence intervals.
+
+```{r}
+#| label: validation-based-forecast
+#| code-summary: "View validation-based forecast uncertainty"
+
+validation_forecast <- bind_rows(
+
+  forecast_summary |>
+    select(medal, forecast) |>
+    left_join(
+      validation_metrics |>
+        select(medal, mae = original_mae),
+      by = "medal"
+    ) |>
+    mutate(model = "Original Model"),
+
+  improved_forecast |>
+    select(medal, forecast) |>
+    left_join(
+      validation_metrics |>
+        select(medal, mae = adjusted_mae),
+      by = "medal"
+    ) |>
+    mutate(model = "Strength-Adjusted Model")
+
+) |>
+  mutate(
+    lower_bound = pmax(forecast - mae, 0),
+    upper_bound = forecast + mae
+  ) |>
+  select(
+    model, medal, forecast, mae,
+    lower_bound, upper_bound
+  )
+
+validation_forecast |>
+  gt(groupname_col = "model") |>
+  tab_header(
+    title = "2028 Forecast with Historical Error Margins",
+    subtitle = "Uncertainty ranges based on historical forecasting accuracy"
+  ) |>
+  cols_label(
+    medal = "Medal",
+    forecast = "Expected Medals",
+    mae = "Typical Error",
+    lower_bound = "Lower",
+    upper_bound = "Upper"
+  ) |>
+  tab_spanner(
+    label = "Historical Error Range",
+    columns = c(lower_bound, upper_bound)
+  ) |>
+  fmt_number(
+    columns = where(is.numeric),
+    decimals = 1
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia; historical validation using MAE."
+  )
+```
+
+## Team USA Fundraising Fact Sheet
+
+### Going for the Gold: Los Angeles 2028
+
+The 2028 Los Angeles Olympics present an exciting opportunity for Team USA and its potential sponsors. Historical Olympic performance, the benefits associated with hosting, and additional medal opportunities provide reasons to anticipate a strong American performance.
+
+### Three Factors Behind the Forecast
+
+**Historical Performance:** Since 1960, Team USA has averaged approximately 41.5 gold medals and 106.6 total medals per Summer Olympics in which it participated. Its historical success provides a strong foundation for the 2028 forecast.
+
+**Home Advantage:** Among eligible historical host editions, approximately 96.7% improved their gold medal performance compared with the previous same-season Olympics. Familiar surroundings, local supporters, and increased investment may contribute to this advantage.
+
+**New Medal Opportunities:** With 22 additional medal events assumed for the 2028 Games, Team USA has further opportunities to succeed. Historically, host countries won at least one medal in approximately 54.5% of the new disciplines examined.
+
+The original forecasting model combines these factors as follows:
+
+$$
+\text{2028 Forecast} =
+\text{Historical Average} \times (1 + \text{Host Advantage})
++ 22 \times \text{New Medal Probability}
+$$
+
+### What Can Sponsors Expect?
+
+The original three-factor model provides an optimistic forecast. However, adjusting for Team USA's already strong historical performance produces a more conservative estimate that achieved lower prediction errors in historical validation.
+
+```{r}
+#| label: executive-forecast-table
+#| code-summary: "View executive medal forecast"
+
+forecast_summary |>
+  select(
+    medal,
+    original = forecast
+  ) |>
+  left_join(
+    improved_forecast |>
+      select(
+        medal,
+        adjusted = forecast,
+        lower_ci,
+        upper_ci
+      ),
+    by = "medal"
+  ) |>
+  gt() |>
+  tab_header(
+    title = "Team USA: The Road to LA 2028",
+    subtitle = "Projected Olympic medal performance"
+  ) |>
+  cols_label(
+    medal = "Medal",
+    original = "Original Forecast",
+    adjusted = "Adjusted Forecast",
+    lower_ci = "Lower",
+    upper_ci = "Upper"
+  ) |>
+  tab_spanner(
+    label = "Adjusted 95% Simulation Interval",
+    columns = c(lower_ci, upper_ci)
+  ) |>
+  fmt_number(
+    columns = where(is.numeric),
+    decimals = 0
+  ) |>
+  tab_style(
+    style = cell_text(
+      color = "#B8860B",
+      weight = "bold"
+    ),
+    locations = cells_body(
+      rows = medal == "Gold"
+    )
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(
+      rows = medal == "Total"
+    )
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = "Source: Olympedia and Monte Carlo forecasting. Total medals are estimated independently."
+  )
+```
+
+### The Opportunity for Sponsors
+
+The strength-adjusted model projects approximately 55 gold medals and 127 total medals for Team USA in 2028. Historical validation suggests a typical forecasting error of approximately eight gold medals and twenty total medals.
+
+Although Olympic outcomes cannot be guaranteed, these findings highlight Team USA's competitive potential. Corporate sponsorship offers an opportunity to support American athletes and associate brands with an internationally recognized sporting event.
+
+The strength-adjusted forecast provides a more conservative basis for planning, while the original model illustrates a more optimistic scenario. Actual results will depend on athlete qualification, international competition, and performance during the Games.
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+ChatGPT was used in this project to assist with R programming, web scraping, debugging, and troubleshooting errors.I executed the code in RStudio, reviewed the resulting outputs, and used those results to evaluate the findings and prepare the final report.
+
+:::
+
+:::
